@@ -188,18 +188,18 @@ export const CALL_OUTCOME_PHONE_LABELS: Record<string, string> = {
 };
 
 // ---- Tarefas tipadas (espelho do app) ----
-export type TaskTipo = "qualificar" | "agendar" | "lembrete_reuniao" | "follow_up" | "pos_venda" | "outro";
+export type TaskTipo = "qualificar" | "agendar" | "lembrete_reuniao" | "follow_up" | "pos_venda" | "sinal" | "outro";
 export const TASK_TIPO_LABELS: Record<string, string> = {
   qualificar: "Qualificar", agendar: "Agendar", lembrete_reuniao: "Lembrete de reunião",
-  follow_up: "Follow-up", pos_venda: "Pós-venda", outro: "Outro",
+  follow_up: "Follow-up", pos_venda: "Pós-venda", sinal: "Sinal", outro: "Outro",
 };
 export const TASK_TIPO_ICONS: Record<string, string> = {
-  qualificar: "🔍", agendar: "📅", lembrete_reuniao: "⏰", follow_up: "🔁", pos_venda: "🎁", outro: "📌",
+  qualificar: "🔍", agendar: "📅", lembrete_reuniao: "⏰", follow_up: "🔁", pos_venda: "🎁", sinal: "🔔", outro: "📌",
 };
 export const TASK_TIPO_COLORS: Record<string, string> = {
-  qualificar: "#38bdf8", agendar: "#f5c518", lembrete_reuniao: "#a78bfa", follow_up: "#fb923c", pos_venda: "#34d399", outro: "#71717a",
+  qualificar: "#38bdf8", agendar: "#f5c518", lembrete_reuniao: "#a78bfa", follow_up: "#fb923c", pos_venda: "#34d399", sinal: "#f43f5e", outro: "#71717a",
 };
-export const TASK_TIPO_OPTIONS = ["qualificar", "agendar", "lembrete_reuniao", "follow_up", "pos_venda"];
+export const TASK_TIPO_OPTIONS = ["qualificar", "agendar", "lembrete_reuniao", "follow_up", "pos_venda", "sinal"];
 
 export const STAGE_TASK_TIPO: Record<string, string> = {
   qualificado: "qualificar", pre_qualificado: "qualificar",

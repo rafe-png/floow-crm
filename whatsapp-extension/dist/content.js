@@ -44035,6 +44035,7 @@ ${suffix}`;
     lembrete_reuniao: "Lembrete de reuni\xE3o",
     follow_up: "Follow-up",
     pos_venda: "P\xF3s-venda",
+    sinal: "Sinal",
     outro: "Outro"
   };
   var TASK_TIPO_ICONS = {
@@ -44043,6 +44044,7 @@ ${suffix}`;
     lembrete_reuniao: "\u23F0",
     follow_up: "\u{1F501}",
     pos_venda: "\u{1F381}",
+    sinal: "\u{1F514}",
     outro: "\u{1F4CC}"
   };
   var TASK_TIPO_COLORS = {
@@ -44051,9 +44053,10 @@ ${suffix}`;
     lembrete_reuniao: "#a78bfa",
     follow_up: "#fb923c",
     pos_venda: "#34d399",
+    sinal: "#f43f5e",
     outro: "#71717a"
   };
-  var TASK_TIPO_OPTIONS = ["qualificar", "agendar", "lembrete_reuniao", "follow_up", "pos_venda"];
+  var TASK_TIPO_OPTIONS = ["qualificar", "agendar", "lembrete_reuniao", "follow_up", "pos_venda", "sinal"];
   var STAGE_TASK_TIPO = {
     qualificado: "qualificar",
     pre_qualificado: "qualificar",
@@ -44291,32 +44294,6 @@ https://floow-cases.vercel.app/`;
 Durante o dia te envio alguns lembretes e faltando 15 minutos te envio ${formato}
 At\xE9 l\xE1`;
   }
-  function msgProposta(marca, validadeDias = 0) {
-    const hoje = /* @__PURE__ */ new Date();
-    const val = new Date(hoje.getTime() + validadeDias * 864e5);
-    const f = (d) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
-    const m = (marca || "").trim() || "[Marca]";
-    return `*Proposta feita | Floow Digital & ${m} | ${f(hoje)}*
-
-O que est\xE1 incluso:
-\u2022  Estrutura\xE7\xE3o estrat\xE9gica
-\u2022  Produ\xE7\xE3o de 3-9 videos criativos
-\u2022  Gest\xE3o de tr\xE1fego pago
-\u2022  Implementa\xE7\xE3o de site 100% personalizado
-\u2022  Acompanhamento comercial + Planilha
-\u2022  Relat\xF3rios semanais
-\u2022  Suporte di\xE1rio humanizado
-
-\u{1F381} *B\xF4nus exclusivo:* Implementa\xE7\xE3o de cat\xE1logo virtual + manuten\xE7\xE3o cont\xEDnua (pelo per\xEDodo contratado, sem custos adicionais)
-
-_(Proposta com o b\xF4nus inclusos v\xE1lida at\xE9 dia ${f(val)})_
-
-*Plano semestral: 6x de R$ 1.397*
-*Plano trimestral: 3x de R$ 1.597*
-*Plano mensal: R$ 1.997*
-
-Vamos iniciar seu projeto? \u{1F49B}`;
-  }
 
   // src/whatsapp.ts
   function readActiveChatPhone() {
@@ -44389,25 +44366,44 @@ Vamos iniciar seu projeto? \u{1F49B}`;
     return false;
   }
   function getSearchBox() {
-    const side = document.querySelector("#side");
-    if (!side) return null;
-    return side.querySelector('div[contenteditable="true"][role="textbox"]') || side.querySelector('div[contenteditable="true"]');
+    return document.querySelector('#side div[contenteditable="true"][role="textbox"]') || document.querySelector('#side div[contenteditable="true"]') || document.querySelector('[data-tab="3"][contenteditable="true"]') || document.querySelector('div[contenteditable="true"][data-tab="3"]') || document.querySelector('#pane-side div[contenteditable="true"]');
   }
   function typeInSearch(box, text) {
     box.focus();
     try {
       document.execCommand("selectAll", false);
       document.execCommand("delete", false);
-      if (text) document.execCommand("insertText", false, text);
     } catch {
-      box.textContent = text;
-      box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     }
+    if (!text) {
+      box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      return "";
+    }
+    try {
+      document.execCommand("insertText", false, text);
+    } catch {
+    }
+    if ((box.textContent || "").trim().length > 0) return box.textContent || "";
+    try {
+      const dt = new DataTransfer();
+      dt.setData("text/plain", text);
+      box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    } catch {
+    }
+    if ((box.textContent || "").trim().length > 0) return box.textContent || "";
+    box.textContent = text;
+    box.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    return box.textContent || "";
   }
   function firstResultRow() {
     const pane = document.querySelector("#pane-side");
     if (!pane) return null;
-    return pane.querySelector('[role="listitem"]') || pane.querySelector('[role="row"]');
+    const rows = pane.querySelectorAll('[role="listitem"], [role="row"]');
+    for (const r of Array.from(rows)) {
+      const el = r;
+      if (el.offsetParent !== null && el.querySelector('span[title], img, [role="img"]')) return el;
+    }
+    return rows[0] || null;
   }
   var wait = (ms) => new Promise((r) => setTimeout(r, ms));
   function tailMatch(a, b) {
@@ -44416,27 +44412,51 @@ Vamos iniciar seu projeto? \u{1F49B}`;
     if (da.length < 8 || db.length < 8) return false;
     return da.slice(-8) === db.slice(-8);
   }
+  var lastDiag = "";
+  function lastChatDiag() {
+    return lastDiag;
+  }
   async function openWhatsAppChat(digits, name) {
     const box = getSearchBox();
-    if (!box) return false;
+    if (!box) {
+      lastDiag = "n\xE3o achei a busca do WhatsApp";
+      return false;
+    }
+    let typedOk = false;
+    let sawResult = false;
+    let openedWrong = false;
     const attempt = async (q) => {
-      typeInSearch(box, q);
-      for (let i = 0; i < 10; i++) {
+      const typed = typeInSearch(box, q);
+      if (typed.trim().length > 0) typedOk = true;
+      for (let i = 0; i < 16; i++) {
         await wait(180);
         const row = firstResultRow();
         if (row) {
+          sawResult = true;
           row.click();
-          for (let j = 0; j < 10; j++) {
+          for (let j = 0; j < 14; j++) {
             await wait(150);
             if (tailMatch(readActiveChatPhone(), digits)) return true;
           }
+          openedWrong = true;
           return false;
         }
       }
       return false;
     };
-    let ok = await attempt(digits);
-    if (!ok && name && name.trim().length >= 3) ok = await attempt(name.trim());
+    const queries = [];
+    if (digits) {
+      queries.push(digits);
+      const noCc = digits.replace(/^55/, "");
+      if (noCc && noCc !== digits && noCc.length >= 8) queries.push(noCc);
+    }
+    if (name && name.trim().length >= 3) queries.push(name.trim());
+    let ok = false;
+    for (const q of queries) {
+      ok = await attempt(q);
+      if (ok) break;
+    }
+    lastDiag = ok ? "ok" : !typedOk ? "n\xE3o consegui digitar na busca do WhatsApp" : openedWrong ? "abri uma conversa mas o n\xFAmero n\xE3o bateu" : !sawResult ? "a busca n\xE3o achou essa conversa (talvez o lead n\xE3o tenha WhatsApp)" : "n\xE3o consegui abrir";
     typeInSearch(box, "");
     box.blur();
     return ok;
@@ -44575,13 +44595,19 @@ Vamos iniciar seu projeto? \u{1F49B}`;
     render();
   }
   var callsToday = /* @__PURE__ */ new Map();
+  var answeredToday = /* @__PURE__ */ new Set();
   async function loadCallsToday() {
     const start = /* @__PURE__ */ new Date();
     start.setHours(0, 0, 0, 0);
-    const { data } = await supabase.from("lead_events").select("lead_id").eq("tipo", "ligacao").gte("created_at", start.toISOString());
+    const { data } = await supabase.from("lead_events").select("lead_id, payload").eq("tipo", "ligacao").gte("created_at", start.toISOString());
     const m = /* @__PURE__ */ new Map();
-    for (const e of data ?? []) m.set(e.lead_id, (m.get(e.lead_id) ?? 0) + 1);
+    const ans = /* @__PURE__ */ new Set();
+    for (const e of data ?? []) {
+      m.set(e.lead_id, (m.get(e.lead_id) ?? 0) + 1);
+      if (e.payload?.outcome === "atendeu") ans.add(e.lead_id);
+    }
     callsToday = m;
+    answeredToday = ans;
   }
   var CADENCE_STAGES_EXT = ["qualificado", "pre_qualificado", "em_agendamento"];
   function touchDots(n, status) {
@@ -45007,6 +45033,7 @@ Vamos iniciar seu projeto? \u{1F49B}`;
       view = "funnel";
       render();
     });
+    const headerRight = DIALER_STAGES.has(s) ? h("div", { style: "display:flex;gap:10px;align-items:center" }, [buildDialerToggle(s), back]) : back;
     const star = (l) => l.prioridade ? 1 : 0;
     const heat = (l) => new Date(l.last_inbound_at || l.created_at || l.updated_at || 0).getTime();
     const list = leadsForStage(s).sort((a, b) => star(b) - star(a) || heat(b) - heat(a));
@@ -45017,7 +45044,7 @@ Vamos iniciar seu projeto? \u{1F49B}`;
           h("span", { class: "floow-dot", style: `background:${STATUS_DOT[s]}` }),
           ` ${STATUS_LABELS[s]} (${list.length})`
         ]),
-        back
+        headerRight
       ])
     ]));
     if (list.length === 0) {
@@ -45033,6 +45060,7 @@ Vamos iniciar seu projeto? \u{1F49B}`;
         e.stopPropagation();
         openConversation(lead);
       });
+      const callBtn = digits ? buildLeadItemCallButton(lead) : document.createTextNode("");
       const t = leadTemperature(lead, nowMs);
       const card = h("div", {
         class: "floow-leaditem",
@@ -45046,6 +45074,7 @@ Vamos iniciar seu projeto? \u{1F49B}`;
           ])
         ]),
         touchDots(n, lead.status),
+        callBtn,
         waBtn
       ]);
       card.addEventListener("click", () => openLeadDetail(lead));
@@ -45386,6 +45415,12 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
     }
     const callInfo = h("div", { class: "floow-callinfo" }, ["\u{1F4DE} carregando hist\xF3rico\u2026"]);
     refreshCallHistory(lead.id, callInfo);
+    const propostaBtn = h("button", {
+      class: "floow-btn",
+      style: "background:#f5c518;color:#0a0a0a;font-weight:700;margin-top:6px",
+      title: "Gera a proposta (imagem 9:16) pr\xE9-preenchida com este lead. Depois \xE9 s\xF3 copiar e colar aqui no WhatsApp."
+    }, ["\u{1F4C4} Gerar proposta"]);
+    propostaBtn.addEventListener("click", (e) => openCrm(e, `${APP_URL}/proposta?lead=${lead.id}`));
     let igLink = document.createTextNode("");
     if (lead.instagram) {
       const handle = lead.instagram.replace(/^@/, "");
@@ -45468,7 +45503,8 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
         tsPhone,
         recToggle,
         importBtn,
-        callInfo
+        callInfo,
+        propostaBtn
       ])
     );
     if (waDigits && editable && !pinnedDetail && audios.length > 0) {
@@ -45682,14 +45718,14 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
       descricao.value = "";
       due.value = "";
       tipo = "outro";
-      recorrente.input.checked = false;
+      recorrente.input.checked = true;
       paint();
       refreshTasks(lead, listNode);
     });
     sec.append(pills, titulo, descricao, due, h("div", { class: "floow-qlabel" }, ["Respons\xE1vel"]), assignee, recorrente.label, btn);
     return sec;
   }
-  function recorrenteCheck(checked = false) {
+  function recorrenteCheck(checked = true) {
     const input = h("input", { type: "checkbox" });
     input.checked = checked;
     const label = h("label", { style: "display:flex;align-items:flex-start;gap:6px;font-size:12px;color:#d4d4d8;margin:6px 0;cursor:pointer" }, [
@@ -46388,12 +46424,7 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
   function mountWebphoneWidget() {
     if (webphoneWidgetMounted) return;
     webphoneWidgetMounted = true;
-    extWebphone.setOnCallEnded(async (call) => {
-      const outcome = await askReason("Como foi a liga\xE7\xE3o?", CALL_OUTCOME_PHONE_LABELS);
-      if (!outcome) return;
-      await extWebphone.submitOutcome(call.callId, call.leadId, outcome);
-      flash(`Liga\xE7\xE3o registrada (${CALL_OUTCOME_PHONE_LABELS[outcome] ?? outcome}) \u2713`);
-    });
+    extWebphone.setOnCallEnded(defaultWebphoneOnEnded);
     const box = h("div", {
       id: "floow-webphone-widget",
       style: "position:fixed;bottom:16px;left:16px;z-index:2147483646;font-family:system-ui,sans-serif;display:none"
@@ -46446,6 +46477,351 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
         box.append(chip);
       }
     });
+  }
+  function buildLeadItemCallButton(lead) {
+    const btn = h("button", {
+      class: "floow-leaditem-call",
+      title: "Ligar por telefone (API4COM)"
+    }, ["\u{1F4DE}"]);
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      mountWebphoneWidget();
+      btn.setAttribute("disabled", "true");
+      try {
+        await extWebphone.placeCall({
+          leadId: lead.id,
+          phone: lead.telefone,
+          label: String(lead.empresa || lead.nome || lead.telefone || "")
+        });
+      } catch (err) {
+        flash(err instanceof Error ? err.message : "Erro ao ligar.");
+      } finally {
+        btn.removeAttribute("disabled");
+      }
+    });
+    return btn;
+  }
+  async function defaultWebphoneOnEnded(call) {
+    const outcome = await askReason("Como foi a liga\xE7\xE3o?", CALL_OUTCOME_PHONE_LABELS);
+    if (!outcome) return;
+    await extWebphone.submitOutcome(call.callId, call.leadId, outcome);
+    flash(`Liga\xE7\xE3o registrada (${CALL_OUTCOME_PHONE_LABELS[outcome] ?? outcome}) \u2713`);
+  }
+  var DIALER_RING_MS = 25e3;
+  var DIALER_GAP_MS = 3e3;
+  var DIALER_STAGES = /* @__PURE__ */ new Set([
+    "qualificado",
+    "pre_qualificado",
+    "em_agendamento",
+    "agendando",
+    "sem_resposta",
+    "no_show",
+    "follow_up"
+  ]);
+  var dialer = null;
+  var dialerStarting = false;
+  function clearRingTimer() {
+    if (dialer?.ringTimer) {
+      clearTimeout(dialer.ringTimer);
+      dialer.ringTimer = null;
+    }
+  }
+  function clearGapTimer() {
+    if (dialer?.gapTimer) {
+      clearTimeout(dialer.gapTimer);
+      dialer.gapTimer = null;
+    }
+  }
+  function clearDialerTimers() {
+    clearRingTimer();
+    clearGapTimer();
+  }
+  function buildDialerToggle(stage) {
+    const running = !!dialer && dialer.stage === stage;
+    const btn = h("button", {
+      class: "floow-link",
+      style: `font-weight:700;color:${running ? "#f87171" : "#34d399"}`,
+      title: running ? "Parar o discador" : "Discar os leads desta etapa, um a um"
+    }, [running ? "\u23F9 Parar" : "\u25B6 Discar"]);
+    btn.addEventListener("click", () => {
+      if (dialer && dialer.stage === stage) {
+        dialStop("Discador parado");
+        return;
+      }
+      if (dialer) {
+        flash("O discador j\xE1 roda em outra etapa \u2014 pare antes.");
+        return;
+      }
+      void dialStart(stage);
+    });
+    return btn;
+  }
+  async function dialStart(stage) {
+    if (dialer || dialerStarting) {
+      flash("O discador j\xE1 est\xE1 rodando.");
+      return;
+    }
+    dialerStarting = true;
+    try {
+      await loadCallsToday();
+      const star = (l) => l.prioridade ? 1 : 0;
+      const heat = (l) => new Date(l.last_inbound_at || l.created_at || l.updated_at || 0).getTime();
+      const callsOf = (l) => callsToday.get(l.id) ?? 0;
+      const stageAll = leadsForStage(stage);
+      const noPhone = stageAll.filter((l) => !leadDigits(l));
+      const answeredSkipped = stageAll.filter((l) => leadDigits(l) && answeredToday.has(l.id)).length;
+      const queue = stageAll.filter((l) => leadDigits(l) && !answeredToday.has(l.id)).sort((a, b) => star(b) - star(a) || callsOf(a) - callsOf(b) || heat(b) - heat(a));
+      const requeuedToday = queue.filter((l) => callsOf(l) > 0).length;
+      if (!queue.length) {
+        flash(`Nada pra discar aqui \u2014 ${stageAll.length} na etapa (${answeredSkipped} j\xE1 atenderam hoje, ${noPhone.length} sem telefone).`);
+        return;
+      }
+      flash("Conectando o telefone\u2026");
+      mountWebphoneWidget();
+      const online = await extWebphone.ensureOnline();
+      if (!online) {
+        flash("Webphone offline \u2014 fique online pra discar.");
+        return;
+      }
+      dialer = {
+        stage,
+        queue,
+        index: 0,
+        answeredCount: 0,
+        stageTotal: stageAll.length,
+        skippedNoPhone: noPhone.length,
+        skippedAnswered: answeredSkipped,
+        requeuedToday,
+        paused: false,
+        current: null,
+        currentCallAnswered: false,
+        chatOpened: false,
+        chatMsg: "",
+        waitingNext: false,
+        ringTimer: null,
+        gapTimer: null,
+        channel: null
+      };
+      extWebphone.setOnCallEnded(dialerOnCallEnded);
+      dialer.channel = supabase.channel("floow-ext-dialer").on("postgres_changes", { event: "*", schema: "public", table: "lead_events" }, (payload) => dialerOnLeadEvent(payload)).subscribe();
+      renderDialerBar();
+      if (view === "stage" && !document.querySelector(".floow-modal")) render();
+      const infoParts = [];
+      if (answeredSkipped) infoParts.push(`${answeredSkipped} j\xE1 atenderam hoje (fora)`);
+      if (requeuedToday) infoParts.push(`${requeuedToday} j\xE1 ligados s/ atender (no fim)`);
+      if (noPhone.length) infoParts.push(`${noPhone.length} sem telefone (fora)`);
+      const infoTxt = infoParts.length ? ` \xB7 ${infoParts.join(" \xB7 ")}` : "";
+      flash(`Discando ${queue.length} de ${stageAll.length} de "${STATUS_LABELS[stage]}"${infoTxt}.`);
+      dialNext();
+    } finally {
+      dialerStarting = false;
+    }
+  }
+  function dialNext() {
+    if (!dialer) return;
+    clearDialerTimers();
+    if (dialer.paused) {
+      renderDialerBar();
+      return;
+    }
+    if (dialer.index >= dialer.queue.length) {
+      dialStop("Discagem conclu\xEDda \u2713");
+      return;
+    }
+    const lead = dialer.queue[dialer.index];
+    dialer.current = lead;
+    dialer.currentCallAnswered = false;
+    dialer.chatOpened = false;
+    dialer.chatMsg = "";
+    dialer.waitingNext = false;
+    renderDialerBar();
+    extWebphone.placeCall({ leadId: lead.id, phone: lead.telefone, label: String(lead.empresa || lead.nome || lead.telefone || "") }).then(() => {
+      if (!dialer || dialer.current !== lead) return;
+      dialer.ringTimer = setTimeout(() => {
+        if (!dialer || dialer.current !== lead || dialer.currentCallAnswered) return;
+        flash("Sem atendimento \u2014 pr\xF3ximo.");
+        try {
+          extWebphone.hangup();
+        } catch {
+        }
+      }, DIALER_RING_MS);
+    }).catch((e) => {
+      if (!dialer || dialer.current !== lead) return;
+      const st = extWebphone.getState?.().status;
+      if (st === "offline" || st === "error" || st === "idle") {
+        dialStop(e instanceof Error ? e.message : "Webphone caiu \u2014 discador parado.");
+        return;
+      }
+      flash(e instanceof Error ? e.message : "Falha ao ligar \u2014 pulando.");
+      advanceDialer();
+    });
+  }
+  async function dialerOnCallEnded(call) {
+    if (!dialer) {
+      return defaultWebphoneOnEnded(call);
+    }
+    clearRingTimer();
+    callsToday.set(call.leadId, (callsToday.get(call.leadId) ?? 0) + 1);
+    if (dialer.currentCallAnswered) {
+      dialer.waitingNext = true;
+      renderDialerBar();
+      const outcome = await askReason("Como foi a liga\xE7\xE3o?", CALL_OUTCOME_PHONE_LABELS);
+      if (outcome) {
+        await extWebphone.submitOutcome(call.callId, call.leadId, outcome);
+        if (outcome === "atendeu") {
+          answeredToday.add(call.leadId);
+          if (dialer) dialer.answeredCount++;
+        }
+        flash(`Registrado (${CALL_OUTCOME_PHONE_LABELS[outcome] ?? outcome}) \u2713`);
+      }
+      renderDialerBar();
+    } else {
+      advanceDialer();
+    }
+  }
+  function dialerOnLeadEvent(payload) {
+    if (!dialer || !dialer.current) return;
+    const row = payload?.new;
+    if (!row || row.tipo !== "ligacao" || row.lead_id !== dialer.current.id) return;
+    const p = row.payload ?? {};
+    if (p.answered === true || p.outcome === "atendeu") {
+      if (!dialer.currentCallAnswered) {
+        dialer.currentCallAnswered = true;
+        clearRingTimer();
+        flash("\u260E\uFE0F Atendeu \u2014 fale (ou pule se cair na caixa postal).");
+        renderDialerBar();
+        void dialerOpenCurrentChat(false);
+      }
+    }
+  }
+  async function dialerOpenCurrentChat(manual) {
+    if (!dialer || !dialer.current) return;
+    const lead = dialer.current;
+    const nome = String(lead.nome || lead.empresa || "");
+    const digits = leadDigits(lead);
+    if (!digits) {
+      if (manual) flash("Lead sem n\xFAmero real \u2014 n\xE3o d\xE1 pra abrir a conversa.");
+      return;
+    }
+    if (!manual && dialer.chatOpened) return;
+    if (manual) flash("Abrindo conversa\u2026");
+    const ok = await openWhatsAppChat(digits, nome);
+    if (!dialer || dialer.current !== lead) return;
+    dialer.chatOpened = ok;
+    dialer.chatMsg = ok ? "\u2705 conversa aberta" : `\u26A0\uFE0F n\xE3o abriu: ${lastChatDiag()}`;
+    renderDialerBar();
+    if (!ok) flash(`N\xE3o abri a conversa de "${nome || digits}": ${lastChatDiag()} \u2014 abra na m\xE3o (a liga\xE7\xE3o segue de p\xE9).`);
+  }
+  function advanceDialer() {
+    if (!dialer) return;
+    clearDialerTimers();
+    dialer.index++;
+    dialer.current = null;
+    dialer.currentCallAnswered = false;
+    dialer.chatOpened = false;
+    dialer.chatMsg = "";
+    dialer.waitingNext = false;
+    renderDialerBar();
+    if (dialer.paused) return;
+    dialer.gapTimer = setTimeout(() => dialNext(), DIALER_GAP_MS);
+  }
+  function dialerPause() {
+    if (dialer) {
+      dialer.paused = true;
+      renderDialerBar();
+    }
+  }
+  function dialerResume() {
+    if (!dialer) return;
+    dialer.paused = false;
+    renderDialerBar();
+    if (!dialer.current && !dialer.waitingNext) dialNext();
+  }
+  function dialerSkip() {
+    if (!dialer || !dialer.current) return;
+    clearRingTimer();
+    flash("Pulando\u2026");
+    try {
+      extWebphone.hangup();
+    } catch {
+      advanceDialer();
+    }
+  }
+  function dialerNextManual() {
+    if (dialer) advanceDialer();
+  }
+  function dialStop(msg) {
+    if (!dialer) return;
+    clearDialerTimers();
+    const ch = dialer.channel;
+    dialer = null;
+    extWebphone.setOnCallEnded(() => {
+    });
+    try {
+      if (ch) supabase.removeChannel(ch);
+    } catch {
+    }
+    try {
+      extWebphone.hangup();
+    } catch {
+    }
+    setTimeout(() => {
+      if (!dialer) extWebphone.setOnCallEnded(defaultWebphoneOnEnded);
+    }, 1e3);
+    renderDialerBar();
+    if (view === "stage" && !document.querySelector(".floow-modal")) render();
+    if (msg) flash(msg);
+  }
+  function renderDialerBar() {
+    let bar = document.getElementById("floow-dialer-bar");
+    if (!dialer) {
+      if (bar) bar.remove();
+      return;
+    }
+    if (!bar) {
+      bar = h("div", {
+        id: "floow-dialer-bar",
+        style: "position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483646;font-family:system-ui,sans-serif"
+      });
+      document.body.appendChild(bar);
+    }
+    bar.textContent = "";
+    const d = dialer;
+    const total = d.queue.length;
+    const pos = Math.min(d.index + 1, total);
+    const name = d.current ? d.current.empresa || d.current.nome || d.current.telefone || "\u2014" : "\u2014";
+    const statusTxt = d.waitingNext ? "\u2705 Atendeu \u2014 registre e siga" : d.currentCallAnswered ? "\u{1F4DE} Em liga\xE7\xE3o" : d.paused ? "\u23F8 Pausado" : d.current ? "\u260E\uFE0F Discando\u2026" : "\u2026";
+    const foraN = d.skippedNoPhone + d.skippedAnswered;
+    const foraTxt = foraN ? ` \xB7 ${foraN} fora` : "";
+    const title = h("div", { style: "font-size:12px;font-weight:700;color:#e5e7eb" }, [`Discador \xB7 ${STATUS_LABELS[d.stage]}`]);
+    const sub = h("div", {
+      style: "font-size:11px;color:#94a3b8;margin:2px 0 6px",
+      title: `${d.stageTotal} na etapa \xB7 ${d.skippedAnswered} j\xE1 atenderam hoje (fora) \xB7 ${d.skippedNoPhone} sem telefone (fora) \xB7 ${d.requeuedToday} j\xE1 ligados s/ atender (no fim)`
+    }, [`${pos}/${total}${foraTxt} \xB7 ${d.answeredCount} atenderam \xB7 ${name}`]);
+    const st = h("div", { style: "font-size:11px;color:#cbd5e1;margin-bottom:8px" }, [statusTxt]);
+    const chatLine = d.chatMsg ? h("div", { style: `font-size:10px;margin:-4px 0 8px;color:${d.chatMsg.startsWith("\u2705") ? "#4ade80" : "#fbbf24"}` }, [d.chatMsg]) : null;
+    const mk = (label, bg, fn) => {
+      const b = h("button", { style: `flex:1;min-width:66px;padding:7px 10px;border-radius:8px;border:0;background:${bg};color:#fff;font-size:11px;font-weight:600;cursor:pointer` }, [label]);
+      b.addEventListener("click", fn);
+      return b;
+    };
+    const btns = h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" });
+    if (d.waitingNext) {
+      btns.append(mk("Pr\xF3ximo \u25B6", "#2563eb", dialerNextManual), mk("Parar", "#dc2626", () => dialStop("Discador parado")));
+    } else if (d.paused) {
+      btns.append(mk("Retomar", "#16a34a", dialerResume), mk("Parar", "#dc2626", () => dialStop("Discador parado")));
+    } else {
+      btns.append(mk("Pausar", "#475569", dialerPause), mk("Pular", "#b45309", dialerSkip), mk("Parar", "#dc2626", () => dialStop("Discador parado")));
+    }
+    const card = h("div", { style: "background:#0f141b;border:1px solid #334155;border-radius:12px;padding:10px 14px;box-shadow:0 8px 30px rgba(0,0,0,.5);min-width:240px" }, [title, sub, st, ...chatLine ? [chatLine] : [], btns]);
+    if (d.current && leadDigits(d.current) && (d.currentCallAnswered || d.waitingNext)) {
+      const openBtn = h("button", {
+        style: "width:100%;margin-top:6px;padding:7px 10px;border-radius:8px;border:1px solid #25D36655;background:#0c2a1c;color:#4ade80;font-size:11px;font-weight:600;cursor:pointer"
+      }, ["\u{1F4F1} Abrir conversa"]);
+      openBtn.addEventListener("click", () => void dialerOpenCurrentChat(true));
+      card.append(openBtn);
+    }
+    bar.append(card);
   }
   function buildApi4comCallButton(lead) {
     const btn = h("button", {
@@ -46960,7 +47336,7 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
     if (target === "reuniao_agendada") {
       await blockingCopyModal("Confirma\xE7\xE3o no WhatsApp", msgConfirmacao(lead.nome, lead.data_agendamento), "J\xE1 enviei a confirma\xE7\xE3o");
     } else if (target === "follow_up") {
-      await blockingCopyModal("Enviar proposta", msgProposta(lead.empresa || lead.nome), "J\xE1 enviei a proposta");
+      await blockingPropostaModal(lead);
     }
     const taskTipo = STAGE_TASK_TIPO[target];
     if (taskTipo) {
@@ -46996,6 +47372,40 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
         h("div", { class: "floow-modal-card" }, [
           h("div", { class: "floow-modal-head" }, [h("div", { class: "floow-title" }, [title])]),
           h("div", { class: "floow-modal-body" }, [box, copyBtn, label, cont])
+        ])
+      ]);
+      panel.append(overlay);
+    });
+  }
+  function blockingPropostaModal(lead) {
+    return new Promise((resolve) => {
+      const url = `${APP_URL}/proposta?lead=${lead.id}`;
+      const hint = h(
+        "div",
+        { style: "background:#0f1218;border:1px solid #2a2f3a;border-radius:8px;padding:10px;font-size:13px;line-height:1.5;color:#e4e4e7" },
+        ["Monte a proposta da reuni\xE3o no gerador, marque os entreg\xE1veis, cole a logo do cliente e a validade. Depois \xE9 s\xF3 Copiar PNG e colar aqui no WhatsApp."]
+      );
+      const openBtn = h("button", { class: "floow-btn floow-btn-primary", style: "width:100%;margin-top:8px" }, ["\u{1F4C4} Montar proposta"]);
+      openBtn.addEventListener("click", (e) => {
+        openCrm(e, url);
+        openBtn.textContent = "Abrir gerador de novo";
+      });
+      const chk = h("input", { type: "checkbox" });
+      const cont = h("button", { class: "floow-btn floow-btn-primary", style: "width:100%" }, ["Continuar"]);
+      cont.disabled = true;
+      chk.addEventListener("change", () => {
+        cont.disabled = !chk.checked;
+      });
+      cont.addEventListener("click", () => {
+        if (!chk.checked) return;
+        overlay.remove();
+        resolve();
+      });
+      const label = h("label", { style: "display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px;color:#e4e4e7;cursor:pointer" }, [chk, "J\xE1 enviei a proposta (feito)"]);
+      const overlay = h("div", { class: "floow-modal" }, [
+        h("div", { class: "floow-modal-card" }, [
+          h("div", { class: "floow-modal-head" }, [h("div", { class: "floow-title" }, ["Montar proposta"])]),
+          h("div", { class: "floow-modal-body" }, [hint, openBtn, label, cont])
         ])
       ]);
       panel.append(overlay);
@@ -47109,8 +47519,13 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
       copyMsgBtn("\u{1F4CB} Copiar confirma\xE7\xE3o", msgConfirmacao(lead.nome, lead.data_agendamento)),
       copyMsgBtn("\u{1F4CB} Copiar lembrete", msgLembrete(lead.nome, lead.data_agendamento, lead.local))
     ];
-    if (tipo === "follow_up") return [copyMsgBtn("\u{1F4CB} Copiar proposta", msgProposta(lead.empresa || lead.nome))];
+    if (tipo === "follow_up") return [openCrmBtn("\u{1F4C4} Montar proposta", `${APP_URL}/proposta?lead=${lead.id}`)];
     return [];
+  }
+  function openCrmBtn(label, url) {
+    const b = h("button", { class: "floow-btn floow-wa", style: "width:100%" }, [label]);
+    b.addEventListener("click", (e) => openCrm(e, url));
+    return b;
   }
   function assigneeNames() {
     const s = /* @__PURE__ */ new Set();

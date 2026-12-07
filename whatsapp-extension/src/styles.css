@@ -44,6 +44,17 @@
 
 /* Corpo / seções */
 #floow-body { flex: 1 1 auto; overflow-y: auto; padding: 6px 0 28px; }
+
+/* Barra de busca fixa no cabeçalho + dropdown de resultados */
+#floow-search { position: relative; flex: 0 0 auto; padding: 8px 12px; border-bottom: 1px solid #161619; background: #0b0b0d; }
+#floow-panel #floow-search .floow-input { margin: 0; width: 100%; box-sizing: border-box; }
+#floow-search-results {
+  position: absolute; left: 12px; right: 12px; top: calc(100% - 2px); z-index: 60;
+  display: none; flex-direction: column; gap: 4px;
+  background: #121215; border: 1px solid #26262b; border-radius: 10px; padding: 6px;
+  max-height: 340px; overflow-y: auto; box-shadow: 0 14px 34px rgba(0,0,0,.55);
+}
+#floow-search-results.open { display: flex; }
 #floow-panel .floow-section { padding: 14px 16px; border-bottom: 1px solid #161619; }
 #floow-panel .floow-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #floow-panel .floow-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: #6b6b73; margin-bottom: 9px; }
@@ -109,6 +120,28 @@
 #floow-panel .floow-callinfo {
   margin-top: 8px; font-size: 11px; color: #9aa4b2;
 }
+
+/* Interruptor "Gravar ligação" (abaixo do botão de ligar) */
+#floow-panel .floow-recsw {
+  display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 6px;
+  padding: 7px 10px; border-radius: 8px; cursor: pointer;
+  background: #131316; border: 1px solid #26262b; color: #9aa4b2;
+  font-size: 12px; font-weight: 600; text-align: left;
+}
+#floow-panel .floow-recsw:hover { border-color: #3a3a42; }
+#floow-panel .floow-recsw.locked { cursor: default; opacity: .85; }
+#floow-panel .floow-recsw.locked:hover { border-color: #26262b; }
+#floow-panel .floow-recsw.on { background: rgba(239,68,68,.10); border-color: rgba(239,68,68,.45); color: #fca5a5; }
+#floow-panel .floow-recsw-track {
+  flex: 0 0 auto; width: 30px; height: 17px; border-radius: 999px; background: #3a3a42;
+  position: relative; transition: background .15s;
+}
+#floow-panel .floow-recsw.on .floow-recsw-track { background: #ef4444; }
+#floow-panel .floow-recsw-knob {
+  position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 999px;
+  background: #fff; transition: left .15s;
+}
+#floow-panel .floow-recsw.on .floow-recsw-knob { left: 15px; }
 
 /* Aviso de possível quebra da extensão (layout do WhatsApp mudou) */
 #floow-panel .floow-alert {
@@ -287,3 +320,40 @@
   transition: all .12s;
 }
 #floow-panel .floow-leaditem-wa:hover { background: rgba(37,211,102,0.22); border-color: rgba(37,211,102,0.65); }
+
+/* Botão 📞 (ligar por telefone / API4COM) no card da lista do funil */
+#floow-panel .floow-leaditem-call {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(56,189,248,0.12); border: 1px solid rgba(56,189,248,0.4); font-size: 14px;
+  transition: all .12s;
+}
+#floow-panel .floow-leaditem-call:hover { background: rgba(56,189,248,0.22); border-color: rgba(56,189,248,0.65); }
+#floow-panel .floow-leaditem-call[disabled] { opacity: .5; cursor: wait; }
+
+/* Alerta de tarefa no horário — flutuante sobre o WhatsApp Web (fora do painel) */
+#floow-alert-host {
+  position: fixed; top: 16px; right: 16px; z-index: 2147483647;
+  display: flex; flex-direction: column; gap: 10px; width: 320px; max-width: 90vw;
+  font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+#floow-alert-host .floow-taskalert {
+  background: #0f0f12; border: 1px solid #f5c51855; border-left: 4px solid #f5c518;
+  border-radius: 10px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  animation: floowAlertIn .18s ease-out;
+}
+@keyframes floowAlertIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+#floow-alert-host .floow-taskalert-top { display: flex; align-items: flex-start; gap: 8px; }
+#floow-alert-host .floow-taskalert-title { flex: 1; font-size: 13px; font-weight: 700; color: #fafafa; line-height: 1.25; }
+#floow-alert-host .floow-taskalert-x { background: none; border: none; color: #71717a; font-size: 18px; line-height: 1; cursor: pointer; padding: 0 2px; }
+#floow-alert-host .floow-taskalert-x:hover { color: #e4e4e7; }
+#floow-alert-host .floow-taskalert-sub { margin-top: 3px; font-size: 11px; color: #a1a1aa; }
+#floow-alert-host .floow-taskalert-actions { display: flex; gap: 6px; margin-top: 9px; }
+#floow-alert-host .floow-taskalert-btn {
+  flex: 1; border-radius: 7px; padding: 7px 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+  background: #1c1c20; border: 1px solid #2a2a30; color: #e7e9ee;
+}
+#floow-alert-host .floow-taskalert-btn:hover { border-color: #3a3a42; }
+#floow-alert-host .floow-taskalert-btn.primary { background: rgba(37,211,102,.12); border-color: rgba(37,211,102,.45); color: #25D366; }
+/* Alerta de LEAD (novo/atribuído): acento verde pra diferenciar do alerta de tarefa (amarelo). */
+#floow-alert-host .floow-leadalert { border-left-color: #25D366; border-color: #25D36655; }

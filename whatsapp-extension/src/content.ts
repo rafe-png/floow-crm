@@ -24,7 +24,6 @@ import {
   STAGE_TASK_TIPO,
   msgConfirmacao,
   msgLembrete,
-  msgProposta,
   suggestedTaskDue,
   taskTitleFor,
   QUAL_FIELDS,
@@ -48,7 +47,7 @@ import {
   samePhone,
   looksLikePhone,
 } from "./crm";
-import { readActiveChatPhone, readActiveChatTitle, readChatDebug, startNativeCall, openWhatsAppChat, scrapeConversationHistory, scrapeDebug } from "./whatsapp";
+import { readActiveChatPhone, readActiveChatTitle, readChatDebug, startNativeCall, openWhatsAppChat, lastChatDiag, scrapeConversationHistory, scrapeDebug } from "./whatsapp";
 
 // ============================================================
 // Estado
@@ -101,18 +100,25 @@ function openLeadDetail(lead: Lead) {
 
 // Ligações de HOJE por lead (id → contagem). Colore os cards do funil.
 let callsToday = new Map<string, number>();
+// Leads que ATENDERAM hoje (outcome "atendeu") → o discador NÃO liga de novo.
+let answeredToday = new Set<string>();
 
 async function loadCallsToday() {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const { data } = await supabase
     .from("lead_events")
-    .select("lead_id")
+    .select("lead_id, payload")
     .eq("tipo", "ligacao")
     .gte("created_at", start.toISOString());
   const m = new Map<string, number>();
-  for (const e of (data ?? []) as { lead_id: string }[]) m.set(e.lead_id, (m.get(e.lead_id) ?? 0) + 1);
+  const ans = new Set<string>();
+  for (const e of (data ?? []) as { lead_id: string; payload?: { outcome?: string } }[]) {
+    m.set(e.lead_id, (m.get(e.lead_id) ?? 0) + 1);
+    if (e.payload?.outcome === "atendeu") ans.add(e.lead_id);
+  }
   callsToday = m;
+  answeredToday = ans;
 }
 
 // Cor do card conforme nº de ligações HOJE: 0 frio(azul) · 1 amarelo · 2 laranja
@@ -597,6 +603,13 @@ function renderStageList() {
   const back = h("button", { class: "floow-link" }, ["← Etapas"]);
   back.addEventListener("click", () => { view = "funnel"; render(); });
 
+  // Botão do DISCADOR nas etapas elegíveis. Liberado pra TODOS os usuários logados
+  // (quem não tiver API4COM configurado só vê "webphone offline" ao tentar — falha
+  // suave, não quebra nada). 100% aditivo: nas etapas não-elegíveis o cabeçalho segue igual.
+  const headerRight = DIALER_STAGES.has(s)
+    ? h("div", { style: "display:flex;gap:10px;align-items:center" }, [buildDialerToggle(s), back])
+    : back;
+
   // Estrela de prioridade (manual) SEMPRE no topo; depois, por TEMPERATURA
   // (mais quente — última resposta/entrada mais recente — primeiro).
   const star = (l: Lead) => (l.prioridade ? 1 : 0);
@@ -610,7 +623,7 @@ function renderStageList() {
         h("span", { class: "floow-dot", style: `background:${STATUS_DOT[s]}` }),
         ` ${STATUS_LABELS[s]} (${list.length})`,
       ]),
-      back,
+      headerRight,
     ]),
   ]));
 
@@ -629,6 +642,9 @@ function renderStageList() {
       : document.createTextNode("");
     if (digits) (waBtn as HTMLElement).addEventListener("click", (e: Event) => { e.stopPropagation(); openConversation(lead); });
 
+    // Botão de LIGAR por telefone (API4COM) — mesmo fluxo do painel de detalhes.
+    const callBtn = digits ? buildLeadItemCallButton(lead) : document.createTextNode("");
+
     // Temperatura do lead (define a cor/borda do card = ranqueamento visual).
     const t = leadTemperature(lead, nowMs);
     const card = h("div", {
@@ -643,6 +659,7 @@ function renderStageList() {
         ]),
       ]),
       touchDots(n, lead.status),
+      callBtn,
       waBtn,
     ]);
     card.addEventListener("click", () => openLeadDetail(lead));
@@ -1007,6 +1024,15 @@ function renderLead() {
   const callInfo = h("div", { class: "floow-callinfo" }, ["📞 carregando histórico…"]);
   refreshCallHistory(lead.id, callInfo);
 
+  // Botão "Gerar proposta" → abre a página do CRM já preenchida com este lead
+  // (empresa + @). O closer escolhe os entregáveis, cola a logo, e Copia/Baixa o PNG.
+  const propostaBtn = h("button", {
+    class: "floow-btn",
+    style: "background:#f5c518;color:#0a0a0a;font-weight:700;margin-top:6px",
+    title: "Gera a proposta (imagem 9:16) pré-preenchida com este lead. Depois é só copiar e colar aqui no WhatsApp.",
+  }, ["📄 Gerar proposta"]);
+  propostaBtn.addEventListener("click", (e: Event) => openCrm(e, `${APP_URL}/proposta?lead=${lead.id}`));
+
   // Instagram do lead (ícone + @) → abre o perfil numa aba nova.
   let igLink: Node = document.createTextNode("");
   if (lead.instagram) {
@@ -1107,6 +1133,7 @@ function renderLead() {
       recToggle,
       importBtn,
       callInfo,
+      propostaBtn,
     ]),
   );
 
@@ -1315,15 +1342,15 @@ function renderTaskSection(lead: Lead, editable: boolean): Node {
     btn.disabled = false; btn.textContent = "Criar tarefa";
     if (error) { flash("Erro ao criar tarefa: " + error.message); return; }
     flash("Tarefa criada ✓");
-    titulo.value = ""; descricao.value = ""; due.value = ""; tipo = "outro"; recorrente.input.checked = false; paint();
+    titulo.value = ""; descricao.value = ""; due.value = ""; tipo = "outro"; recorrente.input.checked = true; paint();
     refreshTasks(lead, listNode);
   });
   sec.append(pills, titulo, descricao, due, h("div", { class: "floow-qlabel" }, ["Responsável"]), assignee, recorrente.label, btn);
   return sec;
 }
 
-// Checkbox "🔁 Recorrente" reutilizável.
-function recorrenteCheck(checked = false): { input: HTMLInputElement; label: HTMLElement } {
+// Checkbox "🔁 Recorrente" reutilizável. Padrão = marcado (tarefas recorrentes por padrão).
+function recorrenteCheck(checked = true): { input: HTMLInputElement; label: HTMLElement } {
   const input = h("input", { type: "checkbox" }) as HTMLInputElement;
   input.checked = checked;
   const label = h("label", { style: "display:flex;align-items:flex-start;gap:6px;font-size:12px;color:#d4d4d8;margin:6px 0;cursor:pointer" }, [
@@ -1978,13 +2005,9 @@ function mountWebphoneWidget(): void {
 
   // Quando uma ligação por telefone (API4COM) termina, abre o popup de resultado —
   // igual à ligação pelo WhatsApp. A escolha manual vira a verdade (sobrepõe o
-  // palpite automático do webhook).
-  extWebphone.setOnCallEnded(async (call) => {
-    const outcome = await askReason("Como foi a ligação?", CALL_OUTCOME_PHONE_LABELS);
-    if (!outcome) return; // pulou → fica o resultado automático do webhook
-    await extWebphone.submitOutcome(call.callId, call.leadId, outcome);
-    flash(`Ligação registrada (${CALL_OUTCOME_PHONE_LABELS[outcome] ?? outcome}) ✓`);
-  });
+  // palpite automático do webhook). O discador troca esse callback durante a sessão
+  // e restaura este padrão ao parar (ver dialStop).
+  extWebphone.setOnCallEnded(defaultWebphoneOnEnded);
   const box = h("div", {
     id: "floow-webphone-widget",
     style: "position:fixed;bottom:16px;left:16px;z-index:2147483646;font-family:system-ui,sans-serif;display:none",
@@ -2027,6 +2050,375 @@ function mountWebphoneWidget(): void {
       box.append(chip);
     }
   });
+}
+
+// Botão compacto 📞 pra ligar (API4COM) direto do card da lista por etapa.
+// Mesmo fluxo do painel de detalhes: monta o webphone (idempotente) e placeCall.
+// stopPropagation pra NÃO abrir os detalhes do lead ao clicar no botão.
+function buildLeadItemCallButton(lead: Lead): HTMLElement {
+  const btn = h("button", {
+    class: "floow-leaditem-call",
+    title: "Ligar por telefone (API4COM)",
+  }, ["📞"]) as HTMLButtonElement;
+  btn.addEventListener("click", async (e: Event) => {
+    e.stopPropagation();
+    mountWebphoneWidget();
+    btn.setAttribute("disabled", "true");
+    try {
+      await extWebphone.placeCall({
+        leadId: lead.id,
+        phone: lead.telefone,
+        label: String(lead.empresa || lead.nome || lead.telefone || ""),
+      });
+    } catch (err) {
+      flash(err instanceof Error ? err.message : "Erro ao ligar.");
+    } finally {
+      btn.removeAttribute("disabled");
+    }
+  });
+  return btn;
+}
+
+// Handler PADRÃO de "fim de ligação" (API4COM): popup "Como foi a ligação?".
+// Fica num nome próprio pra o discador poder restaurar depois de rodar.
+async function defaultWebphoneOnEnded(call: { callId: string | null; leadId: string }): Promise<void> {
+  const outcome = await askReason("Como foi a ligação?", CALL_OUTCOME_PHONE_LABELS);
+  if (!outcome) return; // pulou → fica o resultado automático do webhook
+  await extWebphone.submitOutcome(call.callId, call.leadId, outcome);
+  flash(`Ligação registrada (${CALL_OUTCOME_PHONE_LABELS[outcome] ?? outcome}) ✓`);
+}
+
+// ============================================================
+// DISCADOR SEQUENCIAL (power dialer) — liberado pra TODOS os usuários logados.
+// 100% aditivo: reusa o webphone/originate/webhook existentes. Liga um lead por
+// vez; não atendeu → pula sozinho; o lead atendeu → para, o vendedor fala e registra.
+// O sinal "lead ATENDEU" vem do WEBHOOK (realtime em lead_events) — NÃO do estado
+// SIP (que fica "incall" assim que o NOSSO ramal auto-atende, antes do lead).
+// ============================================================
+const DIALER_RING_MS = 25_000; // tempo de toque antes de desistir
+const DIALER_GAP_MS = 3_000;   // respiro entre uma ligação e a próxima
+const DIALER_STAGES = new Set<LeadStatus>([
+  "qualificado", "pre_qualificado", "em_agendamento", "agendando", "sem_resposta", "no_show", "follow_up",
+]);
+
+type DialerSession = {
+  stage: LeadStatus;
+  queue: Lead[];
+  index: number;
+  answeredCount: number;
+  stageTotal: number;         // total de leads na etapa
+  skippedNoPhone: number;     // fora da fila: sem telefone real (não dá pra ligar)
+  skippedAnswered: number;    // fora da fila: já ATENDERAM hoje (não re-discar)
+  requeuedToday: number;      // na fila, mas já ligados (sem atender) hoje → jogados pro FIM
+  paused: boolean;
+  current: Lead | null;
+  currentCallAnswered: boolean;
+  chatOpened: boolean;        // já abriu a conversa deste lead (não reabrir no re-render)
+  chatMsg: string;            // resultado do auto-abrir da conversa (pra mostrar na barra)
+  waitingNext: boolean;
+  ringTimer: ReturnType<typeof setTimeout> | null;
+  gapTimer: ReturnType<typeof setTimeout> | null;
+  channel: ReturnType<typeof supabase.channel> | null;
+};
+let dialer: DialerSession | null = null;
+let dialerStarting = false;
+
+function clearRingTimer() { if (dialer?.ringTimer) { clearTimeout(dialer.ringTimer); dialer.ringTimer = null; } }
+function clearGapTimer() { if (dialer?.gapTimer) { clearTimeout(dialer.gapTimer); dialer.gapTimer = null; } }
+function clearDialerTimers() { clearRingTimer(); clearGapTimer(); }
+
+// Botão "▶ Discar / ⏹ Parar" no cabeçalho da etapa (só aparece pro Rafe).
+function buildDialerToggle(stage: LeadStatus): HTMLElement {
+  const running = !!dialer && dialer.stage === stage;
+  const btn = h("button", {
+    class: "floow-link",
+    style: `font-weight:700;color:${running ? "#f87171" : "#34d399"}`,
+    title: running ? "Parar o discador" : "Discar os leads desta etapa, um a um",
+  }, [running ? "⏹ Parar" : "▶ Discar"]) as HTMLButtonElement;
+  btn.addEventListener("click", () => {
+    if (dialer && dialer.stage === stage) { dialStop("Discador parado"); return; }
+    if (dialer) { flash("O discador já roda em outra etapa — pare antes."); return; }
+    void dialStart(stage);
+  });
+  return btn;
+}
+
+async function dialStart(stage: LeadStatus): Promise<void> {
+  if (dialer || dialerStarting) { flash("O discador já está rodando."); return; }
+  dialerStarting = true;
+  try {
+    // Atualiza as ligações de HOJE (do banco) antes de montar a fila, pra priorizar certo.
+    await loadCallsToday();
+
+    const star = (l: Lead) => (l.prioridade ? 1 : 0);
+    const heat = (l: Lead) => new Date(l.last_inbound_at || l.created_at || l.updated_at || 0).getTime();
+    const callsOf = (l: Lead) => callsToday.get(l.id) ?? 0;
+    // Disca os leads da etapa que têm telefone e que AINDA NÃO ATENDERAM hoje (quem já
+    // atendeu, você já falou → fica de fora). Lead sem número também fica de fora.
+    // Ordem de PRIORIDADE: estrelado primeiro → menos ligados hoje → mais recente/quente.
+    // Quem já foi ligado hoje SEM atender NÃO sai da fila — só vai pro FIM.
+    const stageAll = leadsForStage(stage);
+    const noPhone = stageAll.filter((l) => !leadDigits(l));
+    const answeredSkipped = stageAll.filter((l) => leadDigits(l) && answeredToday.has(l.id)).length;
+    const queue = stageAll
+      .filter((l) => leadDigits(l) && !answeredToday.has(l.id)) // tem telefone e NÃO atendeu hoje
+      .sort((a, b) => star(b) - star(a) || callsOf(a) - callsOf(b) || heat(b) - heat(a));
+    const requeuedToday = queue.filter((l) => callsOf(l) > 0).length;
+    if (!queue.length) {
+      flash(`Nada pra discar aqui — ${stageAll.length} na etapa (${answeredSkipped} já atenderam hoje, ${noPhone.length} sem telefone).`);
+      return;
+    }
+
+    flash("Conectando o telefone…");
+    mountWebphoneWidget();
+    const online = await extWebphone.ensureOnline();
+    if (!online) { flash("Webphone offline — fique online pra discar."); return; }
+
+    dialer = {
+      stage, queue, index: 0, answeredCount: 0,
+      stageTotal: stageAll.length, skippedNoPhone: noPhone.length, skippedAnswered: answeredSkipped, requeuedToday,
+      paused: false,
+      current: null, currentCallAnswered: false, chatOpened: false, chatMsg: "", waitingNext: false,
+      ringTimer: null, gapTimer: null, channel: null,
+    };
+    // Durante a sessão, o discador cuida do "fim de ligação" (não o popup padrão).
+    extWebphone.setOnCallEnded(dialerOnCallEnded);
+    // Realtime: só pra saber quando o LEAD atende (channel-answer do webhook).
+    dialer.channel = supabase
+      .channel("floow-ext-dialer")
+      .on("postgres_changes", { event: "*", schema: "public", table: "lead_events" }, (payload) => dialerOnLeadEvent(payload))
+      .subscribe();
+
+    renderDialerBar();
+    if (view === "stage" && !document.querySelector(".floow-modal")) render();
+    const infoParts: string[] = [];
+    if (answeredSkipped) infoParts.push(`${answeredSkipped} já atenderam hoje (fora)`);
+    if (requeuedToday) infoParts.push(`${requeuedToday} já ligados s/ atender (no fim)`);
+    if (noPhone.length) infoParts.push(`${noPhone.length} sem telefone (fora)`);
+    const infoTxt = infoParts.length ? ` · ${infoParts.join(" · ")}` : "";
+    flash(`Discando ${queue.length} de ${stageAll.length} de "${STATUS_LABELS[stage]}"${infoTxt}.`);
+    dialNext();
+  } finally {
+    dialerStarting = false;
+  }
+}
+
+function dialNext(): void {
+  if (!dialer) return;
+  clearDialerTimers();
+  if (dialer.paused) { renderDialerBar(); return; }
+  if (dialer.index >= dialer.queue.length) { dialStop("Discagem concluída ✓"); return; }
+
+  const lead = dialer.queue[dialer.index];
+  dialer.current = lead;
+  dialer.currentCallAnswered = false;
+  dialer.chatOpened = false;
+  dialer.chatMsg = "";
+  dialer.waitingNext = false;
+  renderDialerBar();
+
+  extWebphone
+    .placeCall({ leadId: lead.id, phone: lead.telefone, label: String(lead.empresa || lead.nome || lead.telefone || "") })
+    .then(() => {
+      if (!dialer || dialer.current !== lead) return; // já avançou/parou nesse meio-tempo
+      // Toque: começa a contar DEPOIS que a ligação foi originada. Sem atendimento em
+      // DIALER_RING_MS → desliga (o onCallEnded avança sozinho).
+      dialer.ringTimer = setTimeout(() => {
+        if (!dialer || dialer.current !== lead || dialer.currentCallAnswered) return;
+        flash("Sem atendimento — próximo.");
+        try { extWebphone.hangup(); } catch { /* ignore */ }
+      }, DIALER_RING_MS);
+    })
+    .catch((e: unknown) => {
+      if (!dialer || dialer.current !== lead) return; // já avançou
+      // Se o webphone caiu (offline/erro), não adianta grindar a fila inteira falhando:
+      // para o discador e avisa. Caso contrário, é falha pontual → pula pro próximo.
+      const st = extWebphone.getState?.().status;
+      if (st === "offline" || st === "error" || st === "idle") {
+        dialStop(e instanceof Error ? e.message : "Webphone caiu — discador parado.");
+        return;
+      }
+      flash(e instanceof Error ? e.message : "Falha ao ligar — pulando.");
+      advanceDialer();
+    });
+}
+
+// Fim da ligação (SIP encerrou OU nós desligamos no timeout). ÚNICO ponto de avanço.
+async function dialerOnCallEnded(call: { callId: string | null; leadId: string }): Promise<void> {
+  if (!dialer) { return defaultWebphoneOnEnded(call); } // fora do discador → fluxo normal
+  clearRingTimer();
+  // Marca o lead como ligado hoje (atendido ou não) — assim um stop/restart no mesmo
+  // dia o joga pro FIM da fila em vez de repetir logo de cara. loadCallsToday no start
+  // reconfere pelo banco; isto cobre a latência do webhook.
+  callsToday.set(call.leadId, (callsToday.get(call.leadId) ?? 0) + 1);
+  if (dialer.currentCallAnswered) {
+    // A linha foi atendida → registra o resultado e ESPERA o Rafe clicar "Próximo".
+    dialer.waitingNext = true;
+    renderDialerBar();
+    const outcome = await askReason("Como foi a ligação?", CALL_OUTCOME_PHONE_LABELS);
+    if (outcome) {
+      await extWebphone.submitOutcome(call.callId, call.leadId, outcome);
+      // Só conta como atendimento REAL se confirmar "atendeu" (caixa postal não soma).
+      // Marca como "atendeu hoje" → um stop/restart no mesmo dia não liga de novo.
+      if (outcome === "atendeu") { answeredToday.add(call.leadId); if (dialer) dialer.answeredCount++; }
+      flash(`Registrado (${CALL_OUTCOME_PHONE_LABELS[outcome] ?? outcome}) ✓`);
+    }
+    renderDialerBar();
+  } else {
+    advanceDialer(); // não atendeu → próximo sozinho
+  }
+}
+
+// Realtime do webhook: a LINHA foi atendida (channel-answer). ATENÇÃO: a caixa
+// postal TAMBÉM "atende" a linha — então aqui é só "linha atendida" (provisório),
+// NÃO conta como atendimento real ainda. O resultado real vem do Rafe no popup do
+// fim (CALL_OUTCOME_PHONE_LABELS inclui "caixa postal") — só "atendeu" soma no contador.
+function dialerOnLeadEvent(payload: { new?: Record<string, unknown> | null }): void {
+  if (!dialer || !dialer.current) return;
+  const row = payload?.new as { lead_id?: string; tipo?: string; payload?: Record<string, unknown> } | null;
+  if (!row || row.tipo !== "ligacao" || row.lead_id !== dialer.current.id) return;
+  const p = (row.payload ?? {}) as Record<string, unknown>;
+  if (p.answered === true || p.outcome === "atendeu") {
+    if (!dialer.currentCallAnswered) {
+      dialer.currentCallAnswered = true; // mantém a ligação de pé + espera o Rafe
+      clearRingTimer();
+      flash("☎️ Atendeu — fale (ou pule se cair na caixa postal).");
+      renderDialerBar();
+      void dialerOpenCurrentChat(false); // abre a conversa do lead (sem recarregar)
+    }
+  }
+}
+
+// Abre a conversa do lead ATUAL do discador SEM recarregar a página (busca interna
+// do WhatsApp → a ligação WebRTC continua de pé). NUNCA usa o fallback por URL
+// (recarregaria a aba e DERRUBARIA a chamada). A busca interna só acha quem JÁ tem
+// conversa/contato no WhatsApp — lead só-telefone (sem chat) não abre por aqui.
+// `manual` = veio do botão "Abrir conversa" (força nova tentativa + avisos).
+async function dialerOpenCurrentChat(manual: boolean): Promise<void> {
+  if (!dialer || !dialer.current) return;
+  const lead = dialer.current;
+  // Pra achar a conversa, o NOME da pessoa casa melhor que o da empresa (o chat do
+  // WhatsApp é nomeado pela pessoa/contato, não pela empresa).
+  const nome = String(lead.nome || lead.empresa || "");
+  const digits = leadDigits(lead);
+  if (!digits) { if (manual) flash("Lead sem número real — não dá pra abrir a conversa."); return; }
+  if (!manual && dialer.chatOpened) return; // auto: não reabrir no mesmo lead
+  if (manual) flash("Abrindo conversa…");
+  const ok = await openWhatsAppChat(digits, nome);
+  if (!dialer || dialer.current !== lead) return; // trocou de lead no meio → ignora
+  dialer.chatOpened = ok;
+  dialer.chatMsg = ok ? "✅ conversa aberta" : `⚠️ não abriu: ${lastChatDiag()}`;
+  renderDialerBar();
+  if (!ok) flash(`Não abri a conversa de "${nome || digits}": ${lastChatDiag()} — abra na mão (a ligação segue de pé).`);
+}
+
+function advanceDialer(): void {
+  if (!dialer) return;
+  clearDialerTimers();
+  dialer.index++;
+  dialer.current = null;
+  dialer.currentCallAnswered = false;
+  dialer.chatOpened = false;
+  dialer.chatMsg = "";
+  dialer.waitingNext = false;
+  renderDialerBar();
+  if (dialer.paused) return; // pausou → espera "Retomar"
+  dialer.gapTimer = setTimeout(() => dialNext(), DIALER_GAP_MS);
+}
+
+function dialerPause(): void { if (dialer) { dialer.paused = true; renderDialerBar(); } }
+function dialerResume(): void {
+  if (!dialer) return;
+  dialer.paused = false;
+  renderDialerBar();
+  if (!dialer.current && !dialer.waitingNext) dialNext(); // estava ocioso entre ligações
+}
+function dialerSkip(): void {
+  if (!dialer || !dialer.current) return;
+  clearRingTimer();
+  flash("Pulando…");
+  try { extWebphone.hangup(); } catch { advanceDialer(); } // hangup → onCallEnded avança
+}
+function dialerNextManual(): void { if (dialer) advanceDialer(); }
+
+function dialStop(msg?: string): void {
+  if (!dialer) return;
+  clearDialerTimers();
+  const ch = dialer.channel;
+  dialer = null;
+  // Evita o popup "Como foi a ligação?" do hangup que nós disparamos ao parar;
+  // restaura o handler padrão em seguida.
+  extWebphone.setOnCallEnded(() => {});
+  try { if (ch) supabase.removeChannel(ch); } catch { /* ignore */ }
+  try { extWebphone.hangup(); } catch { /* ignore */ }
+  // Restaura o handler padrão DEPOIS do hangup — mas só se NÃO houver uma nova sessão
+  // de discador rodando (senão esse timer atropelaria o handler da nova sessão).
+  setTimeout(() => { if (!dialer) extWebphone.setOnCallEnded(defaultWebphoneOnEnded); }, 1000);
+  renderDialerBar();
+  if (view === "stage" && !document.querySelector(".floow-modal")) render();
+  if (msg) flash(msg);
+}
+
+// Barra flutuante do discador (progresso + controles). Vive fora do painel pra
+// sobreviver aos re-renders; some quando não há sessão.
+function renderDialerBar(): void {
+  let bar = document.getElementById("floow-dialer-bar");
+  if (!dialer) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = h("div", {
+      id: "floow-dialer-bar",
+      style: "position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:2147483646;font-family:system-ui,sans-serif",
+    });
+    document.body.appendChild(bar);
+  }
+  bar.textContent = "";
+  const d = dialer;
+  const total = d.queue.length;
+  const pos = Math.min(d.index + 1, total);
+  const name = d.current ? (d.current.empresa || d.current.nome || d.current.telefone || "—") : "—";
+  const statusTxt = d.waitingNext
+    ? "✅ Atendeu — registre e siga"
+    : d.currentCallAnswered ? "📞 Em ligação"
+    : d.paused ? "⏸ Pausado"
+    : d.current ? "☎️ Discando…" : "…";
+
+  const foraN = d.skippedNoPhone + d.skippedAnswered;
+  const foraTxt = foraN ? ` · ${foraN} fora` : "";
+  const title = h("div", { style: "font-size:12px;font-weight:700;color:#e5e7eb" }, [`Discador · ${STATUS_LABELS[d.stage]}`]);
+  const sub = h("div", {
+    style: "font-size:11px;color:#94a3b8;margin:2px 0 6px",
+    title: `${d.stageTotal} na etapa · ${d.skippedAnswered} já atenderam hoje (fora) · ${d.skippedNoPhone} sem telefone (fora) · ${d.requeuedToday} já ligados s/ atender (no fim)`,
+  }, [`${pos}/${total}${foraTxt} · ${d.answeredCount} atenderam · ${name}`]);
+  const st = h("div", { style: "font-size:11px;color:#cbd5e1;margin-bottom:8px" }, [statusTxt]);
+  const chatLine = d.chatMsg
+    ? h("div", { style: `font-size:10px;margin:-4px 0 8px;color:${d.chatMsg.startsWith("✅") ? "#4ade80" : "#fbbf24"}` }, [d.chatMsg])
+    : null;
+
+  const mk = (label: string, bg: string, fn: () => void): HTMLElement => {
+    const b = h("button", { style: `flex:1;min-width:66px;padding:7px 10px;border-radius:8px;border:0;background:${bg};color:#fff;font-size:11px;font-weight:600;cursor:pointer` }, [label]);
+    b.addEventListener("click", fn);
+    return b;
+  };
+  const btns = h("div", { style: "display:flex;gap:6px;flex-wrap:wrap" });
+  if (d.waitingNext) {
+    btns.append(mk("Próximo ▶", "#2563eb", dialerNextManual), mk("Parar", "#dc2626", () => dialStop("Discador parado")));
+  } else if (d.paused) {
+    btns.append(mk("Retomar", "#16a34a", dialerResume), mk("Parar", "#dc2626", () => dialStop("Discador parado")));
+  } else {
+    btns.append(mk("Pausar", "#475569", dialerPause), mk("Pular", "#b45309", dialerSkip), mk("Parar", "#dc2626", () => dialStop("Discador parado")));
+  }
+
+  const card = h("div", { style: "background:#0f141b;border:1px solid #334155;border-radius:12px;padding:10px 14px;box-shadow:0 8px 30px rgba(0,0,0,.5);min-width:240px" }, [title, sub, st, ...(chatLine ? [chatLine] : []), btns]);
+  // Atendeu (ou acabou de atender) e tem número → botão pra abrir a conversa na mão
+  // (reaproveita a busca interna; nunca recarrega). Útil quando o auto-open não achou.
+  if (d.current && leadDigits(d.current) && (d.currentCallAnswered || d.waitingNext)) {
+    const openBtn = h("button", {
+      style: "width:100%;margin-top:6px;padding:7px 10px;border-radius:8px;border:1px solid #25D36655;background:#0c2a1c;color:#4ade80;font-size:11px;font-weight:600;cursor:pointer",
+    }, ["📱 Abrir conversa"]);
+    openBtn.addEventListener("click", () => void dialerOpenCurrentChat(true));
+    card.append(openBtn);
+  }
+  bar.append(card);
 }
 
 function buildApi4comCallButton(lead: Lead): Node {
@@ -2534,7 +2926,7 @@ async function beginMove(lead: Lead, target: LeadStatus) {
   if (target === "reuniao_agendada") {
     await blockingCopyModal("Confirmação no WhatsApp", msgConfirmacao(lead.nome, lead.data_agendamento), "Já enviei a confirmação");
   } else if (target === "follow_up") {
-    await blockingCopyModal("Enviar proposta", msgProposta(lead.empresa || lead.nome), "Já enviei a proposta");
+    await blockingPropostaModal(lead);
   }
 
   // Tarefa sugerida pela etapa (pré-preenchida, pode pular).
@@ -2560,6 +2952,35 @@ function blockingCopyModal(title: string, msg: string, checkLabel: string): Prom
       h("div", { class: "floow-modal-card" }, [
         h("div", { class: "floow-modal-head" }, [h("div", { class: "floow-title" }, [title])]),
         h("div", { class: "floow-modal-body" }, [box, copyBtn, label, cont]),
+      ]),
+    ]);
+    panel.append(overlay);
+  });
+}
+
+// Popup BLOQUEANTE da etapa "Follow up": em vez da antiga mensagem de texto,
+// abre o GERADOR de proposta (imagem 9:16 montada por reunião) no CRM. O closer
+// monta, copia o PNG e cola no WhatsApp; só segue ao marcar "feito".
+function blockingPropostaModal(lead: Lead): Promise<void> {
+  return new Promise((resolve) => {
+    const url = `${APP_URL}/proposta?lead=${lead.id}`;
+    const hint = h(
+      "div",
+      { style: "background:#0f1218;border:1px solid #2a2f3a;border-radius:8px;padding:10px;font-size:13px;line-height:1.5;color:#e4e4e7" },
+      ["Monte a proposta da reunião no gerador, marque os entregáveis, cole a logo do cliente e a validade. Depois é só Copiar PNG e colar aqui no WhatsApp."],
+    );
+    const openBtn = h("button", { class: "floow-btn floow-btn-primary", style: "width:100%;margin-top:8px" }, ["📄 Montar proposta"]) as HTMLButtonElement;
+    openBtn.addEventListener("click", (e: Event) => { openCrm(e, url); openBtn.textContent = "Abrir gerador de novo"; });
+    const chk = h("input", { type: "checkbox" }) as HTMLInputElement;
+    const cont = h("button", { class: "floow-btn floow-btn-primary", style: "width:100%" }, ["Continuar"]) as HTMLButtonElement;
+    cont.disabled = true;
+    chk.addEventListener("change", () => { cont.disabled = !chk.checked; });
+    cont.addEventListener("click", () => { if (!chk.checked) return; overlay.remove(); resolve(); });
+    const label = h("label", { style: "display:flex;align-items:center;gap:8px;margin:10px 0;font-size:13px;color:#e4e4e7;cursor:pointer" }, [chk, "Já enviei a proposta (feito)"]);
+    const overlay = h("div", { class: "floow-modal" }, [
+      h("div", { class: "floow-modal-card" }, [
+        h("div", { class: "floow-modal-head" }, [h("div", { class: "floow-title" }, ["Montar proposta"])]),
+        h("div", { class: "floow-modal-body" }, [hint, openBtn, label, cont]),
       ]),
     ]);
     panel.append(overlay);
@@ -2645,8 +3066,15 @@ function msgButtonsFor(tipo: string, lead: Lead | null): HTMLElement[] {
     copyMsgBtn("📋 Copiar confirmação", msgConfirmacao(lead.nome, lead.data_agendamento)),
     copyMsgBtn("📋 Copiar lembrete", msgLembrete(lead.nome, lead.data_agendamento, lead.local)),
   ];
-  if (tipo === "follow_up") return [copyMsgBtn("📋 Copiar proposta", msgProposta(lead.empresa || lead.nome))];
+  if (tipo === "follow_up") return [openCrmBtn("📄 Montar proposta", `${APP_URL}/proposta?lead=${lead.id}`)];
   return [];
+}
+
+// Botão que abre uma página do CRM (ex.: gerador de proposta) numa aba.
+function openCrmBtn(label: string, url: string): HTMLElement {
+  const b = h("button", { class: "floow-btn floow-wa", style: "width:100%" }, [label]) as HTMLButtonElement;
+  b.addEventListener("click", (e: Event) => openCrm(e, url));
+  return b;
 }
 
 // Nomes que podem ser responsáveis por uma tarefa (eu + SDRs + Closers).

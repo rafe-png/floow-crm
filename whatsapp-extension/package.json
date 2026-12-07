@@ -8,7 +8,8 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.0"
+    "@supabase/supabase-js": "^2.45.0",
+    "jssip": "^3.13.9"
   },
   "devDependencies": {
     "esbuild": "^0.23.0"
