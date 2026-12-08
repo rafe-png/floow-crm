@@ -14,10 +14,13 @@ import {
   ESTOQUE_LABELS,
   HISTORICO_LABELS,
   ESTRUTURA_LABELS,
+  LOCAL_LABELS,
+  BANT_TIMING_LABELS,
+  BANT_BUDGET_LABELS,
   type Lead,
   type LeadFonte,
   type LeadStatus,
-  type MetaCreativeSpendDay,
+  type MetaCampaignSpendDay,
   type MotivoDesqualificacao,
   type MotivoPerda,
 } from "@/lib/types";
@@ -151,12 +154,27 @@ export function faturamentoInRange(leads: Lead[], range: ResolvedRange): number 
 }
 
 /**
- * Leads GANHOS por um criativo dentro do intervalo (mesma regra do relatório de
- * criativos: `criativo_codigo` + ganho_em no período). Usado no drill-down.
+ * Chave canônica do criativo (TEXTO) — une o código numérico (`criativo_codigo`)
+ * e o alfanumérico (`criativo_codigo_txt`, ex: "C1-08", "27V3") numa só chave, pra
+ * o relatório não perder os criativos novos. Numérico puro é normalizado ("08"→"8")
+ * pra casar com o lado da Meta (que guarda int). Alfanumérico vira MAIÚSCULO.
  */
-export function wonLeadsForCreative(leads: Lead[], codigo: number, range: ResolvedRange): Lead[] {
+export function creativeKey(
+  txt: string | null | undefined,
+  num: number | null | undefined,
+): string | null {
+  const raw = (txt && txt.trim()) || (num != null ? String(num) : "");
+  if (!raw) return null;
+  return /^\d+$/.test(raw) ? String(parseInt(raw, 10)) : raw.toUpperCase();
+}
+
+/**
+ * Leads GANHOS por um criativo dentro do intervalo (mesma chave canônica do
+ * relatório de criativos + ganho_em no período). Usado no drill-down.
+ */
+export function wonLeadsForCreative(leads: Lead[], codigo: string, range: ResolvedRange): Lead[] {
   return leads
-    .filter((l) => l.criativo_codigo === codigo && inRange(l.ganho_em, range))
+    .filter((l) => creativeKey(l.criativo_codigo_txt, l.criativo_codigo) === codigo && inRange(l.ganho_em, range))
     .sort((a, b) => (b.ganho_em ?? "").localeCompare(a.ganho_em ?? ""));
 }
 
@@ -200,7 +218,6 @@ export function buildFunnel(leads: Lead[]): FunnelStat[] {
     "sem_resposta",
     "qualificado",
     "pre_qualificado",
-    "em_agendamento",
     "agendando",
     "carteira",
     "reuniao_agendada",
@@ -379,22 +396,48 @@ export function buildPersonStats(leads: Lead[], role: "SDR" | "Closer", range: R
 // reunião agendada p/ follow-up/ganho/perdido) e no-show (last_no_show_em).
 export type SdrInsight = {
   name: string;
+  recebidos: number;      // leads que entraram pro SDR no período (por created_at)
+  qualificados: number;   // desses, quantos chegaram à etapa "Qualificado" ou além
   agendadas: number;
+  agendadasVenda: number; // dos agendamentos do período, quantos JÁ viraram venda (coorte)
   realizadas: number;
   noShow: number;
   comparecimento: number; // realizadas ÷ agendadas (%)
+  qualidadeAgendamento: number; // agendadasVenda ÷ agendadas (%) — qualidade do agendamento
 };
 
-export function buildSdrInsights(leads: Lead[], range: ResolvedRange): SdrInsight[] {
-  const map = new Map<string, { agendadas: number; realizadas: number; noShow: number }>();
+// Etapas que significam "o lead foi qualificado" ("Qualificado" = em_agendamento
+// em diante). Fora: Entrada, Pré qualificado, Sem resposta, Desqualificado.
+const QUALIFIED_STATUSES = new Set<string>([
+  "agendando", "reuniao_agendada", "no_show",
+  "follow_up", "carteira", "negocio_ganho", "negocio_perdido",
+]);
+
+export function buildSdrInsights(leads: Lead[], range: ResolvedRange, seedNames: string[] = []): SdrInsight[] {
+  const map = new Map<string, { recebidos: number; qualificados: number; agendadas: number; agendadasVenda: number; realizadas: number; noShow: number }>();
   const cell = (name: string | null) => {
     const n = name ?? "Não atribuído";
-    const cur = map.get(n) ?? { agendadas: 0, realizadas: 0, noShow: 0 };
+    const cur = map.get(n) ?? { recebidos: 0, qualificados: 0, agendadas: 0, agendadasVenda: 0, realizadas: 0, noShow: 0 };
     map.set(n, cur);
     return cur;
   };
+  // Semeia os SDRs do roster pra TODOS aparecerem (mesmo zerados), não só quem teve atividade.
+  for (const n of seedNames) cell(n);
   for (const l of leads) {
-    if (inRange(l.agendado_em, range)) cell(l.sdr_responsavel).agendadas++;
+    // Recebidos/qualificados pela DATA DE ENTRADA do lead (created_at) no período.
+    if (inRange(l.created_at, range)) {
+      const c = cell(l.sdr_responsavel);
+      c.recebidos++;
+      if (QUALIFIED_STATUSES.has(l.status)) c.qualificados++;
+    }
+    if (inRange(l.agendado_em, range)) {
+      const c = cell(l.sdr_responsavel);
+      c.agendadas++;
+      // Qualidade do agendamento = coorte: dos agendamentos feitos no período,
+      // quantos JÁ viraram venda (ganho_em preenchido, mesmo que o ganho tenha
+      // ocorrido depois do período). Numerador ⊆ denominador (agendadas).
+      if (l.ganho_em) c.agendadasVenda++;
+    }
     if (inRange(l.reuniao_realizada_em, range)) cell(l.sdr_responsavel).realizadas++;
     if (inRange(l.last_no_show_em, range)) cell(l.sdr_responsavel).noShow++;
   }
@@ -402,8 +445,9 @@ export function buildSdrInsights(leads: Lead[], range: ResolvedRange): SdrInsigh
     .map(([name, v]) => ({
       name, ...v,
       comparecimento: v.agendadas > 0 ? (v.realizadas / v.agendadas) * 100 : 0,
+      qualidadeAgendamento: v.agendadas > 0 ? (v.agendadasVenda / v.agendadas) * 100 : 0,
     }))
-    .sort((a, b) => b.agendadas - a.agendadas);
+    .sort((a, b) => b.recebidos - a.recebidos || b.agendadas - a.agendadas);
 }
 
 // Closer: reuniões que conduziu (realizadas), no-show, ganhos/perdidos, conversão
@@ -543,6 +587,7 @@ export type CallSdrStat = CallCounters & {
   name: string;
   taxaAtendimento: number;   // atendeu ÷ total (%)
   leadsUnicos: number;       // leads distintos que esse SDR ligou
+  avgResponseMs: number | null; // tempo médio entrada→1ª ligação (das 1ªs ligações do período dele)
 };
 
 export type CallStats = CallCounters & {
@@ -551,6 +596,8 @@ export type CallStats = CallCounters & {
   leadsAgendados: number;    // desses, quantos chegaram a agendar (agendado_em)
   leadsGanhos: number;       // desses, quantos fecharam (negócio ganho)
   mediaPorDia: number;       // ligações ÷ dias com ligação
+  avgResponseMs: number | null; // tempo MÉDIO de resposta: entrada do lead → 1ª ligação (no período)
+  respCount: number;         // quantos leads entraram nessa média (1ª ligação no período)
   perSdr: CallSdrStat[];
   byDay: { day: string; label: string; total: number; atendeu: number }[];
 };
@@ -608,14 +655,42 @@ export function buildCallStats(events: CallEventLite[], leads: Lead[], range: Re
     if (l.status === "negocio_ganho") leadsGanhos++;
   }
 
+  // Tempo de resposta (speed-to-lead): da ENTRADA do lead (created_at) até a 1ª LIGAÇÃO.
+  // Entra na média o lead que CHEGOU no período (created_at no range) E que já recebeu
+  // ligação; mede quão rápido foi contatado. Atribuído ao SDR que fez a 1ª ligação.
+  // 1ª ligação = menor created_at entre TODOS os eventos buscados (não só os do período).
+  const firstCall = new Map<string, { at: number; actor: string }>();
+  for (const e of events) {
+    const at = new Date(e.created_at).getTime();
+    const cur = firstCall.get(e.lead_id);
+    if (!cur || at < cur.at) firstCall.set(e.lead_id, { at, actor: e.actor_name ?? "Não atribuído" });
+  }
+  let respSum = 0, respCount = 0;
+  const respPerSdr = new Map<string, { sum: number; count: number }>();
+  for (const [leadId, fc] of firstCall) {
+    const l = byId.get(leadId);
+    if (!l?.created_at) continue;
+    if (!inRange(l.created_at, range)) continue;         // lead CHEGOU no período
+    const resp = fc.at - new Date(l.created_at).getTime();
+    if (!Number.isFinite(resp) || resp < 0) continue;    // guarda contra dado estranho
+    respSum += resp; respCount++;
+    const r = respPerSdr.get(fc.actor) ?? { sum: 0, count: 0 };
+    r.sum += resp; r.count++; respPerSdr.set(fc.actor, r);
+  }
+  const avgResponseMs = respCount > 0 ? respSum / respCount : null;
+
   const perSdr: CallSdrStat[] = Array.from(perSdrMap.entries())
-    .map(([name, v]) => ({
-      name,
-      total: v.total, atendeu: v.atendeu, atendeu_desligou: v.atendeu_desligou, rejeitou: v.rejeitou,
-      chamou_ate_cair: v.chamou_ate_cair, nao_chamou: v.nao_chamou,
-      taxaAtendimento: v.total > 0 ? (v.atendeu / v.total) * 100 : 0,
-      leadsUnicos: v.leads.size,
-    }))
+    .map(([name, v]) => {
+      const r = respPerSdr.get(name);
+      return {
+        name,
+        total: v.total, atendeu: v.atendeu, atendeu_desligou: v.atendeu_desligou, rejeitou: v.rejeitou,
+        chamou_ate_cair: v.chamou_ate_cair, nao_chamou: v.nao_chamou,
+        taxaAtendimento: v.total > 0 ? (v.atendeu / v.total) * 100 : 0,
+        leadsUnicos: v.leads.size,
+        avgResponseMs: r && r.count > 0 ? r.sum / r.count : null,
+      };
+    })
     .sort((a, b) => b.total - a.total);
 
   const byDay = Array.from(dayMap.entries())
@@ -629,9 +704,29 @@ export function buildCallStats(events: CallEventLite[], leads: Lead[], range: Re
     leadsAgendados,
     leadsGanhos,
     mediaPorDia: dayMap.size > 0 ? overall.total / dayMap.size : 0,
+    avgResponseMs,
+    respCount,
     perSdr,
     byDay,
   };
+}
+
+// Formata uma duração (ms) de tempo de resposta pra pt-BR curto: "<1min", "12min",
+// "2h 5min", "1d 3h". Usado na métrica de tempo de resposta (speed-to-lead).
+export function formatResponseTime(ms: number | null): string {
+  if (ms == null) return "—";
+  const min = ms / 60000;
+  if (min < 1) return "<1min";
+  if (min < 60) return `${Math.round(min)}min`;
+  const totalH = min / 60;
+  if (totalH < 24) {
+    const h = Math.floor(totalH);
+    const m = Math.round(min - h * 60);
+    return m > 0 ? `${h}h ${m}min` : `${h}h`;
+  }
+  const d = Math.floor(totalH / 24);
+  const h = Math.round(totalH - d * 24);
+  return h > 0 ? `${d}d ${h}h` : `${d}d`;
 }
 
 function pad2(n: number) {
@@ -756,7 +851,7 @@ export function buildGeoStats(leads: Lead[], outcome: GeoOutcome = "todos"): Geo
 /** Lead chegou a ser qualificado? (agendou reunião ou está na etapa Qualificado+) */
 function wasQualified(l: Lead): boolean {
   if (l.agendado_em) return true;
-  return ["em_agendamento", "agendando", "reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho"].includes(l.status);
+  return ["agendando", "reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho"].includes(l.status);
 }
 
 const WD_LABELS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
@@ -806,61 +901,54 @@ export function buildMonthlyStats(leads: Lead[], months = 6): MonthStat[] {
 }
 
 // ============================================================
-// Relatório inteligente por criativo: cruza o gasto da Meta (por criativo, lido do
-// nome do anúncio) com o resultado real no CRM (leads/ganhos por criativo_codigo).
+// Relatório por criativo — RESULTADO REAL no CRM (leads → agendados → reuniões →
+// ganhos → faturamento). Sem custo por criativo: a Meta não permite saber o
+// criativo exato do gasto, então rateá-lo enganaria. Custo é só no geral.
 // ============================================================
 export type CreativeReportRow = {
-  codigo: number;
-  label: string;          // "[08]"
-  investido: number;      // gasto da Meta no período
-  conversas: number;      // conversas iniciadas (Meta) atribuídas ao criativo
+  codigo: string;         // chave canônica (texto) — "C1-08", "27V3", "8"
+  label: string;          // "[C1-08]"
   leads: number;          // leads REAIS que entraram no CRM com esse código
+  qualificados: number;   // desses, quantos chegaram à etapa "Qualificado" ou além
   agendadas: number;
   realizadas: number;
   ganhos: number;
   faturamento: number;
-  cpl: number | null;     // investido ÷ leads reais
-  cac: number | null;     // investido ÷ clientes ganhos
-  roas: number | null;    // faturamento ÷ investido
   ticket: number;         // faturamento ÷ ganhos
+  taxaQualif: number;     // qualificados ÷ leads (%)
+  taxaAgenda: number;     // agendadas ÷ leads (%)
   convLead: number;       // ganhos ÷ leads (%)
 };
 
-export function buildCreativeReport(
-  leads: Lead[],
-  creativeDays: MetaCreativeSpendDay[],
-  range: ResolvedRange,
-): CreativeReportRow[] {
-  const startKey = range.start ? format(range.start, "yyyy-MM-dd") : null;
-  const endKey = format(range.end, "yyyy-MM-dd");
-
-  type Acc = Omit<CreativeReportRow, "label" | "cpl" | "cac" | "roas" | "ticket" | "convLead">;
-  const map = new Map<number, Acc>();
-  const cell = (codigo: number): Acc => {
-    const cur = map.get(codigo) ?? {
-      codigo, investido: 0, conversas: 0, leads: 0, agendadas: 0, realizadas: 0, ganhos: 0, faturamento: 0,
-    };
-    map.set(codigo, cur);
+export function buildCreativeReport(leads: Lead[], range: ResolvedRange): CreativeReportRow[] {
+  type Acc = Omit<CreativeReportRow, "ticket" | "taxaQualif" | "taxaAgenda" | "convLead">;
+  const map = new Map<string, Acc>();
+  // `display` = rótulo humano preferido (alfanumérico real vindo do lead).
+  const cell = (codigo: string, display?: string): Acc => {
+    let cur = map.get(codigo);
+    if (!cur) {
+      cur = { codigo, label: `[${display ?? codigo}]`, leads: 0, qualificados: 0, agendadas: 0, realizadas: 0, ganhos: 0, faturamento: 0 };
+      map.set(codigo, cur);
+    } else if (display && /[A-Za-z-]/.test(display) && !/[A-Za-z-]/.test(cur.label)) {
+      cur.label = `[${display}]`; // prefere o rótulo alfanumérico real ao numérico
+    }
     return cur;
   };
 
-  // Gasto/conversas da Meta no intervalo.
-  for (const d of creativeDays) {
-    if (startKey && d.day < startKey) continue;
-    if (d.day > endKey) continue;
-    const c = cell(d.criativo_codigo);
-    c.investido += Number(d.spend) || 0;
-    c.conversas += Number(d.leads) || 0;
-  }
-
-  // Resultado real no CRM (cada evento pela sua data).
+  // Resultado real no CRM (cada evento pela sua data) — inclui alfanuméricos.
   for (const l of leads) {
-    if (l.criativo_codigo == null) continue;
-    if (inRange(l.created_at, range)) cell(l.criativo_codigo).leads++;
-    if (inRange(l.agendado_em, range)) cell(l.criativo_codigo).agendadas++;
-    if (inRange(l.reuniao_realizada_em, range)) cell(l.criativo_codigo).realizadas++;
+    const k = creativeKey(l.criativo_codigo_txt, l.criativo_codigo);
+    if (!k) continue;
+    const disp = (l.criativo_codigo_txt || "").trim() || undefined;
+    if (inRange(l.created_at, range)) {
+      const c = cell(k, disp);
+      c.leads++;
+      if (QUALIFIED_STATUSES.has(l.status)) c.qualificados++;
+    }
+    if (inRange(l.agendado_em, range)) cell(k, disp).agendadas++;
+    if (inRange(l.reuniao_realizada_em, range)) cell(k, disp).realizadas++;
     if (inRange(l.ganho_em, range)) {
-      const c = cell(l.criativo_codigo);
+      const c = cell(k, disp);
       c.ganhos++;
       if (l.valor) c.faturamento += Number(l.valor);
     }
@@ -869,32 +957,82 @@ export function buildCreativeReport(
   return Array.from(map.values())
     .map((v) => ({
       ...v,
-      label: `[${String(v.codigo).padStart(2, "0")}]`,
-      cpl: v.leads > 0 ? v.investido / v.leads : null,
-      cac: v.ganhos > 0 ? v.investido / v.ganhos : null,
-      roas: v.investido > 0 ? v.faturamento / v.investido : null,
       ticket: v.ganhos > 0 ? v.faturamento / v.ganhos : 0,
+      taxaQualif: v.leads > 0 ? (v.qualificados / v.leads) * 100 : 0,
+      taxaAgenda: v.leads > 0 ? (v.agendadas / v.leads) * 100 : 0,
       convLead: v.leads > 0 ? (v.ganhos / v.leads) * 100 : 0,
     }))
-    .sort((a, b) => b.ganhos - a.ganhos || b.faturamento - a.faturamento || b.investido - a.investido);
+    .sort((a, b) => b.ganhos - a.ganhos || b.faturamento - a.faturamento || b.leads - a.leads);
 }
 
-export type CreativeStat = { codigo: number; label: string; ganhos: number; faturamento: number };
+// Série temporal do desempenho de criativos (leads/agendados/ganhos atribuídos a
+// QUALQUER criativo), por MÊS (últimos N) e por SEMANA (dentro do intervalo).
+export type CreativePeriodPoint = { label: string; leads: number; agendadas: number; ganhos: number; faturamento: number };
 
-/** Performance por criativo: quais anúncios (códigos) mais vendem. */
-export function buildCreativeStats(leads: Lead[]): CreativeStat[] {
-  const map = new Map<number, CreativeStat>();
+function isCreative(l: Lead): boolean {
+  return creativeKey(l.criativo_codigo_txt, l.criativo_codigo) != null;
+}
+
+export function buildCreativeMonthly(leads: Lead[], months = 6): CreativePeriodPoint[] {
+  const now = new Date();
+  const idx = new Map<string, CreativePeriodPoint>();
+  const out: CreativePeriodPoint[] = [];
+  for (let i = months - 1; i >= 0; i--) {
+    const d = subMonths(now, i);
+    const key = format(d, "yyyy-MM");
+    const p: CreativePeriodPoint = { label: format(d, "MMM/yy", { locale: ptBR }), leads: 0, agendadas: 0, ganhos: 0, faturamento: 0 };
+    idx.set(key, p);
+    out.push(p);
+  }
+  const mk = (iso: string | null) => (iso ? format(new Date(iso), "yyyy-MM") : null);
   for (const l of leads) {
-    if (l.status !== "negocio_ganho" || l.criativo_codigo == null) continue;
-    const cur = map.get(l.criativo_codigo) ?? {
-      codigo: l.criativo_codigo,
-      label: `[${String(l.criativo_codigo).padStart(2, "0")}]`,
-      ganhos: 0,
-      faturamento: 0,
-    };
+    if (!isCreative(l)) continue;
+    const cm = mk(l.created_at); if (cm && idx.has(cm)) idx.get(cm)!.leads++;
+    const am = mk(l.agendado_em); if (am && idx.has(am)) idx.get(am)!.agendadas++;
+    const gm = mk(l.ganho_em); if (gm && idx.has(gm)) { const p = idx.get(gm)!; p.ganhos++; if (l.valor) p.faturamento += Number(l.valor); }
+  }
+  return out;
+}
+
+export function buildCreativeWeekly(leads: Lead[], range: ResolvedRange): CreativePeriodPoint[] {
+  const end = range.end;
+  // Início: range.start ou 8 semanas atrás (evita séries gigantes em "Tempo todo").
+  const start = range.start ?? new Date(end.getTime() - 8 * 7 * 86400000);
+  const startOfWeek = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); const day = (x.getDay() + 6) % 7; x.setDate(x.getDate() - day); return x; };
+  const weeks: { s: Date; e: Date; p: CreativePeriodPoint }[] = [];
+  let cur = startOfWeek(start);
+  let guard = 0;
+  while (cur <= end && guard++ < 20) {
+    const wEnd = new Date(cur.getTime() + 7 * 86400000 - 1);
+    weeks.push({ s: new Date(cur), e: wEnd, p: { label: format(cur, "dd/MM", { locale: ptBR }), leads: 0, agendadas: 0, ganhos: 0, faturamento: 0 } });
+    cur = new Date(cur.getTime() + 7 * 86400000);
+  }
+  const inWk = (iso: string | null, s: Date, e: Date) => { if (!iso) return false; const t = new Date(iso).getTime(); return t >= s.getTime() && t <= e.getTime(); };
+  for (const l of leads) {
+    if (!isCreative(l)) continue;
+    for (const w of weeks) {
+      if (inWk(l.created_at, w.s, w.e)) w.p.leads++;
+      if (inWk(l.agendado_em, w.s, w.e)) w.p.agendadas++;
+      if (inWk(l.ganho_em, w.s, w.e)) { w.p.ganhos++; if (l.valor) w.p.faturamento += Number(l.valor); }
+    }
+  }
+  return weeks.map((w) => w.p);
+}
+
+export type CreativeStat = { codigo: string; label: string; ganhos: number; faturamento: number };
+
+/** Performance por criativo: quais anúncios (códigos) mais vendem. Inclui alfanuméricos. */
+export function buildCreativeStats(leads: Lead[]): CreativeStat[] {
+  const map = new Map<string, CreativeStat>();
+  for (const l of leads) {
+    if (l.status !== "negocio_ganho") continue;
+    const k = creativeKey(l.criativo_codigo_txt, l.criativo_codigo);
+    if (!k) continue;
+    const disp = (l.criativo_codigo_txt || "").trim() || k;
+    const cur = map.get(k) ?? { codigo: k, label: `[${disp}]`, ganhos: 0, faturamento: 0 };
     cur.ganhos++;
     if (l.valor) cur.faturamento += Number(l.valor);
-    map.set(l.criativo_codigo, cur);
+    map.set(k, cur);
   }
   return Array.from(map.values()).sort((a, b) => b.ganhos - a.ganhos);
 }
@@ -983,4 +1121,586 @@ export function downloadCsv(filename: string, content: string) {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+// ============================================================
+// INSIGHTS — cruzamentos de conversão/ticket a partir dos dados que já temos.
+// Conversão aqui = win rate = ganhos ÷ (ganhos + perdidos) DECIDIDOS no período
+// (por ganho_em / perdido_em). Ticket = faturamento ÷ ganhos do grupo.
+// ============================================================
+export type OutcomeGroup = {
+  key: string;
+  label: string;
+  ganhos: number;
+  perdidos: number;
+  decididos: number;   // ganhos + perdidos
+  winRate: number;     // ganhos / decididos (%)
+  faturamento: number;
+  ticket: number;      // faturamento / ganhos
+};
+
+// Agrupa os leads DECIDIDOS no período por uma chave, somando ganhos/perdidos/faturamento.
+function groupOutcomes(
+  leads: Lead[],
+  range: ResolvedRange,
+  keyOf: (l: Lead) => { key: string; label: string } | null,
+): OutcomeGroup[] {
+  const m = new Map<string, OutcomeGroup>();
+  const bump = (k: { key: string; label: string }) => {
+    let g = m.get(k.key);
+    if (!g) { g = { key: k.key, label: k.label, ganhos: 0, perdidos: 0, decididos: 0, winRate: 0, faturamento: 0, ticket: 0 }; m.set(k.key, g); }
+    return g;
+  };
+  for (const l of leads) {
+    const won = inRange(l.ganho_em, range);
+    const lost = inRange(l.perdido_em, range);
+    if (!won && !lost) continue;
+    const k = keyOf(l);
+    if (!k) continue;
+    const g = bump(k);
+    if (won) { g.ganhos++; g.faturamento += Number(l.valor ?? 0); }
+    if (lost) g.perdidos++;
+  }
+  const out = [...m.values()];
+  for (const g of out) {
+    g.decididos = g.ganhos + g.perdidos;
+    g.winRate = g.decididos > 0 ? (g.ganhos / g.decididos) * 100 : 0;
+    g.ticket = g.ganhos > 0 ? g.faturamento / g.ganhos : 0;
+  }
+  // Ordena por volume decidido (mais relevante primeiro), depois win rate.
+  return out.sort((a, b) => b.decididos - a.decididos || b.winRate - a.winRate);
+}
+
+export type InsightsData = {
+  decididos: number;          // total ganhos+perdidos no período
+  ganhos: number;
+  perdidos: number;
+  winRateGeral: number;
+  byLocal: OutcomeGroup[];     // Presencial × Online
+  bySegmento: OutcomeGroup[];  // por segmento
+  byEstado: OutcomeGroup[];    // por localização (UF)
+  byCanal: OutcomeGroup[];     // perfil: canal de vendas
+  bySituacao: OutcomeGroup[];  // perfil: situação comercial
+  byHistorico: OutcomeGroup[]; // perfil: histórico de tráfego
+  byTiming: OutcomeGroup[];    // BANT timing (urgência)
+  byBudget: OutcomeGroup[];    // BANT budget (verba)
+  bestTicket: OutcomeGroup | null;   // segmento com maior ticket médio (mín. 1 ganho)
+  bestConvSegmento: OutcomeGroup | null; // segmento que mais converte (mín. 3 decididos)
+  ticketGeral: number;
+};
+
+export function buildInsights(leads: Lead[], range: ResolvedRange): InsightsData {
+  const byLocal = groupOutcomes(leads, range, (l) =>
+    l.local ? { key: l.local, label: LOCAL_LABELS[l.local] } : { key: "sem", label: "Sem local definido" });
+  const bySegmento = groupOutcomes(leads, range, (l) =>
+    l.segmento ? { key: l.segmento, label: SEGMENTO_LABELS[l.segmento] ?? l.segmento } : null);
+  const byEstado = groupOutcomes(leads, range, (l) =>
+    l.estado ? { key: l.estado, label: UF_LABELS[l.estado] ? `${l.estado} · ${UF_LABELS[l.estado]}` : l.estado } : null);
+  const byCanal = groupOutcomes(leads, range, (l) =>
+    l.canal_vendas ? { key: l.canal_vendas, label: CANAL_VENDAS_LABELS[l.canal_vendas] } : null);
+  const bySituacao = groupOutcomes(leads, range, (l) =>
+    l.situacao ? { key: l.situacao, label: SITUACAO_LABELS[l.situacao] } : null);
+  const byHistorico = groupOutcomes(leads, range, (l) =>
+    l.historico ? { key: l.historico, label: HISTORICO_LABELS[l.historico] } : null);
+  const byTiming = groupOutcomes(leads, range, (l) =>
+    l.bant_timing ? { key: l.bant_timing, label: BANT_TIMING_LABELS[l.bant_timing] } : null);
+  const byBudget = groupOutcomes(leads, range, (l) =>
+    l.bant_budget ? { key: l.bant_budget, label: BANT_BUDGET_LABELS[l.bant_budget] } : null);
+
+  const ganhos = leads.filter((l) => inRange(l.ganho_em, range)).length;
+  const perdidos = leads.filter((l) => inRange(l.perdido_em, range)).length;
+  const decididos = ganhos + perdidos;
+  const faturamento = leads.reduce((s, l) => s + (inRange(l.ganho_em, range) ? Number(l.valor ?? 0) : 0), 0);
+
+  const bestTicket = [...bySegmento].filter((g) => g.ganhos >= 1).sort((a, b) => b.ticket - a.ticket)[0] ?? null;
+  const bestConvSegmento = [...bySegmento].filter((g) => g.decididos >= 3).sort((a, b) => b.winRate - a.winRate)[0] ?? null;
+
+  return {
+    decididos, ganhos, perdidos,
+    winRateGeral: decididos > 0 ? (ganhos / decididos) * 100 : 0,
+    byLocal, bySegmento, byEstado, byCanal, bySituacao, byHistorico, byTiming, byBudget,
+    bestTicket, bestConvSegmento,
+    ticketGeral: ganhos > 0 ? faturamento / ganhos : 0,
+  };
+}
+
+// ============================================================
+// INSIGHTS DE HORÁRIO & DIA DA SEMANA (speed-to-lead / picos / perfil de compra).
+// Tudo no fuso local do navegador. "Chegada" = created_at; "ganho" = ganho_em;
+// "reunião" = data_agendamento. Conversão por hora/dia usa o COORTE que chegou no
+// período (won = status negócio_ganho).
+// ============================================================
+export const DOW_LABELS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+export type HourDatum = { hour: number; leads: number; won: number; rate: number };
+export type DowDatum = { dow: number; label: string; leads: number; won: number; rate: number };
+export type TimeInsights = {
+  totalLeads: number;
+  totalWon: number;
+  arrivalByHour: number[];   // 24
+  arrivalByDow: number[];    // 7
+  heat: number[][];          // [7][24] chegadas
+  heatMax: number;
+  convByHour: HourDatum[];
+  convByDow: DowDatum[];
+  wonArrivalByHour: number[];
+  wonArrivalByDow: number[];
+  wonByHour: number[];       // por hora do GANHO
+  wonByDow: number[];        // por dia do GANHO
+  meetingByHour: number[];   // por hora da reunião (data_agendamento)
+  peakArrivalHour: number;
+  peakArrivalDow: number;
+  bestConvHour: HourDatum | null;
+  bestConvDow: DowDatum | null;
+  topWonArrivalHour: number;
+  topWonDow: number;
+  topMeetingHour: number;
+};
+
+export function buildTimeInsights(leads: Lead[], range: ResolvedRange): TimeInsights {
+  const cohort = filterLeadsByRange(leads, range); // chegaram no período (created_at)
+  const arrivalByHour = new Array(24).fill(0);
+  const arrivalByDow = new Array(7).fill(0);
+  const heat: number[][] = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const hourWon = new Array(24).fill(0);
+  const dowWon = new Array(7).fill(0);
+  for (const l of cohort) {
+    const d = new Date(l.created_at);
+    const h = d.getHours(), w = d.getDay();
+    arrivalByHour[h]++; arrivalByDow[w]++; heat[w][h]++;
+    if (l.status === "negocio_ganho") { hourWon[h]++; dowWon[w]++; }
+  }
+  const convByHour: HourDatum[] = arrivalByHour.map((n, h) => ({ hour: h, leads: n, won: hourWon[h], rate: n ? (hourWon[h] / n) * 100 : 0 }));
+  const convByDow: DowDatum[] = arrivalByDow.map((n, w) => ({ dow: w, label: DOW_LABELS[w], leads: n, won: dowWon[w], rate: n ? (dowWon[w] / n) * 100 : 0 }));
+
+  const wonArrivalByHour = new Array(24).fill(0);
+  const wonArrivalByDow = new Array(7).fill(0);
+  const wonByHour = new Array(24).fill(0);
+  const wonByDow = new Array(7).fill(0);
+  let totalWon = 0;
+  for (const l of leads) {
+    if (!inRange(l.ganho_em, range)) continue;
+    totalWon++;
+    const g = new Date(l.ganho_em!);
+    wonByHour[g.getHours()]++; wonByDow[g.getDay()]++;
+    const c = new Date(l.created_at);
+    wonArrivalByHour[c.getHours()]++; wonArrivalByDow[c.getDay()]++;
+  }
+
+  const meetingByHour = new Array(24).fill(0);
+  for (const l of leads) {
+    if (!l.data_agendamento || !inRange(l.data_agendamento, range)) continue;
+    meetingByHour[new Date(l.data_agendamento).getHours()]++;
+  }
+
+  const argmax = (a: number[]) => a.reduce((bi, v, i) => (v > a[bi] ? i : bi), 0);
+  const heatMax = Math.max(1, ...heat.flat());
+  const bestConvHour = [...convByHour].filter((x) => x.leads >= 5).sort((a, b) => b.rate - a.rate)[0] ?? null;
+  const bestConvDow = [...convByDow].filter((x) => x.leads >= 5).sort((a, b) => b.rate - a.rate)[0] ?? null;
+
+  return {
+    totalLeads: cohort.length, totalWon,
+    arrivalByHour, arrivalByDow, heat, heatMax,
+    convByHour, convByDow,
+    wonArrivalByHour, wonArrivalByDow, wonByHour, wonByDow, meetingByHour,
+    peakArrivalHour: argmax(arrivalByHour), peakArrivalDow: argmax(arrivalByDow),
+    bestConvHour, bestConvDow,
+    topWonArrivalHour: argmax(wonArrivalByHour), topWonDow: argmax(wonByDow), topMeetingHour: argmax(meetingByHour),
+  };
+}
+
+// ============================================================
+// NEGÓCIOS GANHOS POR DIA DA SEMANA — visão detalhada (Insights).
+// Conta pela DATA DO GANHO (ganho_em), no período. Por dia: nº de vendas,
+// faturamento, ticket médio e % do total. Também o dia de CHEGADA dos leads
+// que viraram venda (pra saber quando entra quem fecha). Ordem Seg→Dom.
+// ============================================================
+const WD_FULL = ["Domingo", "Segunda-feira", "Terça-feira", "Quarta-feira", "Quinta-feira", "Sexta-feira", "Sábado"];
+
+export type WonWeekdayRow = {
+  dow: number;          // 0=Dom .. 6=Sáb
+  label: string;        // "Seg"
+  fullLabel: string;    // "Segunda-feira"
+  ganhos: number;       // vendas fechadas nesse dia (por ganho_em)
+  faturamento: number;  // soma do valor fechado
+  ticket: number;       // faturamento ÷ ganhos
+  pct: number;          // % das vendas do período
+  pctFat: number;       // % do faturamento do período
+  chegaram: number;     // leads que viraram venda e CHEGARAM nesse dia (created_at)
+};
+export type WonWeekdayReport = {
+  rows: WonWeekdayRow[];            // ordenado Seg→Dom
+  totalGanhos: number;
+  totalFaturamento: number;
+  ticketGeral: number;
+  maxGanhos: number;                // pro dimensionamento das barras
+  maxFaturamento: number;
+  bestDay: WonWeekdayRow | null;        // mais vendas
+  bestRevenueDay: WonWeekdayRow | null; // mais faturamento
+  bestTicketDay: WonWeekdayRow | null;  // melhor ticket médio (≥1 venda)
+  weekdayGanhos: number;            // seg–sex
+  weekendGanhos: number;            // sáb + dom
+};
+
+/** Negócios ganhos quebrados por dia da semana (contagem, faturamento, ticket). */
+export function buildWonByWeekday(leads: Lead[], range: ResolvedRange): WonWeekdayReport {
+  const ganhos = new Array(7).fill(0);
+  const faturamento = new Array(7).fill(0);
+  const chegaram = new Array(7).fill(0);
+  for (const l of leads) {
+    if (!inRange(l.ganho_em, range)) continue;
+    const w = new Date(l.ganho_em!).getDay();
+    ganhos[w]++;
+    faturamento[w] += Number(l.valor ?? 0) || 0;
+    chegaram[new Date(l.created_at).getDay()]++;
+  }
+  const totalGanhos = ganhos.reduce((a, b) => a + b, 0);
+  const totalFaturamento = faturamento.reduce((a, b) => a + b, 0);
+  const rows: WonWeekdayRow[] = WD_ORDER.map((w) => ({
+    dow: w,
+    label: WD_LABELS[w],
+    fullLabel: WD_FULL[w],
+    ganhos: ganhos[w],
+    faturamento: faturamento[w],
+    ticket: ganhos[w] > 0 ? faturamento[w] / ganhos[w] : 0,
+    pct: totalGanhos > 0 ? (ganhos[w] / totalGanhos) * 100 : 0,
+    pctFat: totalFaturamento > 0 ? (faturamento[w] / totalFaturamento) * 100 : 0,
+    chegaram: chegaram[w],
+  }));
+  const withWins = rows.filter((r) => r.ganhos > 0);
+  const best = (fn: (r: WonWeekdayRow) => number) =>
+    withWins.length ? [...withWins].sort((a, b) => fn(b) - fn(a))[0] : null;
+  return {
+    rows,
+    totalGanhos,
+    totalFaturamento,
+    ticketGeral: totalGanhos > 0 ? totalFaturamento / totalGanhos : 0,
+    maxGanhos: Math.max(0, ...ganhos),
+    maxFaturamento: Math.max(0, ...faturamento),
+    bestDay: best((r) => r.ganhos * 1e9 + r.faturamento),
+    bestRevenueDay: best((r) => r.faturamento),
+    bestTicketDay: best((r) => r.ticket),
+    weekdayGanhos: ganhos[1] + ganhos[2] + ganhos[3] + ganhos[4] + ganhos[5],
+    weekendGanhos: ganhos[0] + ganhos[6],
+  };
+}
+
+// ============================================================
+// REUNIÕES POR DIA DA SEMANA — agendadas × realizadas e no-show (Insights).
+// Cada série bate com os KPIs do topo (mesmos filtros de período por data do
+// evento): agendadas=agendado_em · realizadas=reuniao_realizada_em · no-show=
+// last_no_show_em. O EIXO é o dia da semana da REUNIÃO (data_agendamento; p/
+// no-show, last_no_show_em = a reunião perdida). Comparecimento e % de no-show
+// são calculados sobre reuniões que tiveram desfecho (realizada + no-show), o
+// que mantém a taxa entre 0–100% independente de bordas de período. Ordem Seg→Dom.
+// ============================================================
+export type MeetingWeekdayRow = {
+  dow: number;              // 0=Dom .. 6=Sáb
+  label: string;            // "Seg"
+  fullLabel: string;        // "Segunda-feira"
+  agendadas: number;        // reuniões agendadas (agendado_em no período)
+  realizadas: number;       // reuniões realizadas (reuniao_realizada_em no período)
+  noShow: number;           // no-shows (last_no_show_em no período)
+  comparecimento: number;   // realizadas ÷ (realizadas + no-show) · %
+  noShowRate: number;       // no-show ÷ (realizadas + no-show) · %
+};
+export type MeetingWeekdayReport = {
+  rows: MeetingWeekdayRow[];       // ordenado Seg→Dom
+  totalAgendadas: number;
+  totalRealizadas: number;
+  totalNoShow: number;
+  comparecimentoGeral: number;     // realizadas ÷ (realizadas + no-show)
+  noShowRateGeral: number;
+  maxVolume: number;               // max(agendadas, realizadas) — escala das barras
+  maxNoShow: number;
+  bestAttendanceDay: MeetingWeekdayRow | null;  // melhor comparecimento (mín. 3 desfechos)
+  worstNoShowDay: MeetingWeekdayRow | null;     // mais no-shows
+  busiestDay: MeetingWeekdayRow | null;         // mais reuniões agendadas
+};
+
+/** Reuniões agendadas × realizadas e no-shows, por dia da semana da reunião. */
+export function buildMeetingsByWeekday(leads: Lead[], range: ResolvedRange): MeetingWeekdayReport {
+  const agendadas = new Array(7).fill(0);
+  const realizadas = new Array(7).fill(0);
+  const noShow = new Array(7).fill(0);
+  const dowOf = (iso: string | null) => (iso ? new Date(iso).getDay() : null);
+
+  for (const l of leads) {
+    // Agendada: entrou em "reunião agendada" no período. Dia = o da reunião
+    // (data_agendamento; se já no-showou, data_agendamento foi limpo → usa last_no_show_em).
+    if (inRange(l.agendado_em, range)) {
+      const w = dowOf(l.data_agendamento ?? l.last_no_show_em);
+      if (w != null) agendadas[w]++;
+    }
+    // Realizada: a reunião aconteceu no período. Dia = o da reunião.
+    if (inRange(l.reuniao_realizada_em, range)) {
+      const w = dowOf(l.data_agendamento ?? l.reuniao_realizada_em);
+      if (w != null) realizadas[w]++;
+    }
+    // No-show: dia da reunião perdida (last_no_show_em guarda a data_agendamento antiga).
+    if (inRange(l.last_no_show_em, range)) {
+      const w = dowOf(l.last_no_show_em);
+      if (w != null) noShow[w]++;
+    }
+  }
+
+  const rows: MeetingWeekdayRow[] = WD_ORDER.map((w) => {
+    const desfechos = realizadas[w] + noShow[w];
+    return {
+      dow: w,
+      label: WD_LABELS[w],
+      fullLabel: WD_FULL[w],
+      agendadas: agendadas[w],
+      realizadas: realizadas[w],
+      noShow: noShow[w],
+      comparecimento: desfechos > 0 ? (realizadas[w] / desfechos) * 100 : 0,
+      noShowRate: desfechos > 0 ? (noShow[w] / desfechos) * 100 : 0,
+    };
+  });
+
+  const totalRealizadas = realizadas.reduce((a, b) => a + b, 0);
+  const totalNoShow = noShow.reduce((a, b) => a + b, 0);
+  const totalDesfechos = totalRealizadas + totalNoShow;
+  const sortTop = (arr: MeetingWeekdayRow[], fn: (r: MeetingWeekdayRow) => number) =>
+    arr.length ? [...arr].sort((a, b) => fn(b) - fn(a))[0] : null;
+
+  return {
+    rows,
+    totalAgendadas: agendadas.reduce((a, b) => a + b, 0),
+    totalRealizadas,
+    totalNoShow,
+    comparecimentoGeral: totalDesfechos > 0 ? (totalRealizadas / totalDesfechos) * 100 : 0,
+    noShowRateGeral: totalDesfechos > 0 ? (totalNoShow / totalDesfechos) * 100 : 0,
+    maxVolume: Math.max(0, ...agendadas, ...realizadas),
+    maxNoShow: Math.max(0, ...noShow),
+    bestAttendanceDay: sortTop(rows.filter((r) => r.realizadas + r.noShow >= 3), (r) => r.comparecimento),
+    worstNoShowDay: sortTop(rows.filter((r) => r.noShow > 0), (r) => r.noShow),
+    busiestDay: sortTop(rows.filter((r) => r.agendadas > 0), (r) => r.agendadas),
+  };
+}
+
+// ============================================================
+// CAMPANHAS — agrupamentos por CANAL e por CAMPANHA (painel tipo UTMIFY).
+// Coorte por created_at no período. qualificado = chegou em "Qualificado"+ (snapshot).
+// Spend por campanha ainda não vem do sync (só por criativo) — ROAS de campanha
+// aparece quando o sync estendido estiver ligado; por ora foca no funil + ganhos.
+// ============================================================
+export type AdGroupStat = {
+  key: string; label: string;
+  leads: number; qualificados: number; agendados: number; ganhos: number; perdidos: number;
+  faturamento: number; convLead: number; ticket: number;
+};
+
+function groupAds(leads: Lead[], range: ResolvedRange, keyOf: (l: Lead) => { key: string; label: string } | null): AdGroupStat[] {
+  const m = new Map<string, AdGroupStat>();
+  for (const l of leads) {
+    if (!inRange(l.created_at, range)) continue; // coorte = entrou no período
+    const k = keyOf(l);
+    if (!k) continue;
+    let g = m.get(k.key);
+    if (!g) { g = { key: k.key, label: k.label, leads: 0, qualificados: 0, agendados: 0, ganhos: 0, perdidos: 0, faturamento: 0, convLead: 0, ticket: 0 }; m.set(k.key, g); }
+    g.leads++;
+    if (QUALIFIED_STATUSES.has(l.status)) g.qualificados++;
+    if (l.agendado_em || ["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"].includes(l.status)) g.agendados++;
+    if (l.status === "negocio_ganho") { g.ganhos++; g.faturamento += Number(l.valor ?? 0); }
+    if (l.status === "negocio_perdido") g.perdidos++;
+  }
+  const out = [...m.values()];
+  for (const g of out) { g.convLead = g.leads > 0 ? (g.ganhos / g.leads) * 100 : 0; g.ticket = g.ganhos > 0 ? g.faturamento / g.ganhos : 0; }
+  return out.sort((a, b) => b.leads - a.leads);
+}
+
+const CANAL_LABELS: Record<string, string> = { ig: "Instagram", wa: "WhatsApp", fb: "Facebook", mt: "Meta (WA/FB)", ad: "Meta Ads", meta: "Meta", whatsapp: "WhatsApp", manual: "Manual" };
+
+export function buildCanalStats(leads: Lead[], range: ResolvedRange): AdGroupStat[] {
+  return groupAds(leads, range, (l) => {
+    const c = (l.canal || l.utm_source || "").toString().trim().toLowerCase();
+    const key = c || "sem_canal";
+    return { key, label: CANAL_LABELS[key] ?? (c ? c : "Sem canal") };
+  });
+}
+
+export function buildCampaignStats(leads: Lead[], range: ResolvedRange): AdGroupStat[] {
+  return groupAds(leads, range, (l) => {
+    const c = (l.utm_campaign || l.campaign_id || "").toString().trim();
+    if (!c) return null; // só leads com campanha identificada
+    return { key: c, label: c };
+  });
+}
+
+// Métricas do funil (CRM) de um conjunto de leads (coorte já filtrada).
+function funnelOf(ls: Lead[]) {
+  let leads = 0, qualificados = 0, agendados = 0, ganhos = 0, perdidos = 0, faturamento = 0;
+  for (const l of ls) {
+    leads++;
+    if (QUALIFIED_STATUSES.has(l.status)) qualificados++;
+    if (l.agendado_em || ["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"].includes(l.status)) agendados++;
+    if (l.status === "negocio_ganho") { ganhos++; faturamento += Number(l.valor ?? 0); }
+    if (l.status === "negocio_perdido") perdidos++;
+  }
+  return {
+    leads, qualificados, agendados, ganhos, perdidos, faturamento,
+    convLead: leads > 0 ? (ganhos / leads) * 100 : 0,
+    ticket: ganhos > 0 ? faturamento / ganhos : 0,
+  };
+}
+
+export type AdNode = {
+  id: string; name: string;
+  spend: number; metaLeads: number; impressions: number; clicks: number;
+  leads: number; qualificados: number; agendados: number; ganhos: number; perdidos: number;
+  faturamento: number; convLead: number; ticket: number;
+  cpl: number | null; cac: number | null; roas: number | null;
+};
+export type AdsetNode = AdNode & { ads: AdNode[] };
+export type CampaignNode = AdNode & { adsets: AdsetNode[] };
+
+/**
+ * Árvore campanha → conjunto → anúncio (tipo UTMIFY). Em cada nível cruza o GASTO da
+ * Meta (meta_campaign_spend_daily) com o FUNIL do CRM (leads pela coorte do período,
+ * bucketizados por campaign_id/adset_id/ad_id) → CPL/CAC/ROAS por nível.
+ */
+export function buildCampaignTree(
+  leads: Lead[], range: ResolvedRange, campaignDays: MetaCampaignSpendDay[],
+): CampaignNode[] {
+  // 1) leads da coorte, bucketizados por nível
+  const byCampaign = new Map<string, Lead[]>();
+  const byAdset = new Map<string, Lead[]>();
+  const byAd = new Map<string, Lead[]>();
+  const push = (m: Map<string, Lead[]>, k: string, l: Lead) => { const a = m.get(k); if (a) a.push(l); else m.set(k, [l]); };
+  for (const l of leads) {
+    if (!inRange(l.created_at, range)) continue;
+    const cid = (l.campaign_id || "").trim(); if (cid) push(byCampaign, cid, l);
+    const aid = (l.adset_id || "").trim(); if (aid) push(byAdset, aid, l);
+    const did = (l.ad_id || "").trim(); if (did) push(byAd, did, l);
+  }
+
+  // 2) hierarquia de gasto da Meta na janela
+  const startKey = range.start ? format(range.start, "yyyy-MM-dd") : null;
+  const endKey = format(range.end, "yyyy-MM-dd");
+  type AdAgg = { name: string; spend: number; metaLeads: number; impressions: number; clicks: number };
+  type AdsetAgg = { name: string; ads: Map<string, AdAgg> };
+  type CampAgg = { name: string; adsets: Map<string, AdsetAgg> };
+  const camps = new Map<string, CampAgg>();
+  for (const r of campaignDays) {
+    if (startKey && r.day < startKey) continue;
+    if (r.day > endKey) continue;
+    const cid = (r.campaign_id || "").trim();
+    const aid = (r.adset_id || "").trim();
+    const did = (r.ad_id || "").trim();
+    if (!did) continue;
+    let c = camps.get(cid); if (!c) { c = { name: r.campaign_name || cid, adsets: new Map() }; camps.set(cid, c); }
+    if (r.campaign_name) c.name = r.campaign_name;
+    let a = c.adsets.get(aid); if (!a) { a = { name: r.adset_name || aid, ads: new Map() }; c.adsets.set(aid, a); }
+    if (r.adset_name) a.name = r.adset_name;
+    let ad = a.ads.get(did); if (!ad) { ad = { name: r.ad_name || did, spend: 0, metaLeads: 0, impressions: 0, clicks: 0 }; a.ads.set(did, ad); }
+    if (r.ad_name) ad.name = r.ad_name;
+    ad.spend += Number(r.spend) || 0;
+    ad.metaLeads += Number(r.leads) || 0;
+    ad.impressions += Number(r.impressions) || 0;
+    ad.clicks += Number(r.clicks) || 0;
+  }
+
+  const makeNode = (id: string, name: string, spend: number, metaLeads: number, impressions: number, clicks: number, ls: Lead[]): AdNode => {
+    const f = funnelOf(ls);
+    return {
+      id, name, spend, metaLeads, impressions, clicks, ...f,
+      cpl: spend > 0 && f.leads > 0 ? spend / f.leads : null,
+      cac: spend > 0 && f.ganhos > 0 ? spend / f.ganhos : null,
+      roas: spend > 0 ? f.faturamento / spend : null,
+    };
+  };
+
+  const out: CampaignNode[] = [];
+  for (const [cid, c] of camps) {
+    const adsetNodes: AdsetNode[] = [];
+    let cS = 0, cML = 0, cI = 0, cC = 0;
+    for (const [aid, a] of c.adsets) {
+      const adNodes: AdNode[] = [];
+      let aS = 0, aML = 0, aI = 0, aC = 0;
+      for (const [did, ad] of a.ads) {
+        adNodes.push(makeNode(did, ad.name, ad.spend, ad.metaLeads, ad.impressions, ad.clicks, byAd.get(did) || []));
+        aS += ad.spend; aML += ad.metaLeads; aI += ad.impressions; aC += ad.clicks;
+      }
+      adNodes.sort((x, y) => y.spend - x.spend);
+      const an = makeNode(aid, a.name, aS, aML, aI, aC, byAdset.get(aid) || []) as AdsetNode;
+      an.ads = adNodes;
+      adsetNodes.push(an);
+      cS += aS; cML += aML; cI += aI; cC += aC;
+    }
+    adsetNodes.sort((x, y) => y.spend - x.spend);
+    const cn = makeNode(cid, c.name, cS, cML, cI, cC, byCampaign.get(cid) || []) as CampaignNode;
+    cn.adsets = adsetNodes;
+    out.push(cn);
+  }
+  return out.sort((a, b) => b.spend - a.spend || b.leads - a.leads);
+}
+
+export type CampaignReportRow = AdGroupStat & {
+  campaignId: string;
+  spend: number;       // gasto da Meta na janela (0 se não há dado)
+  cpl: number | null;  // gasto ÷ leads
+  cac: number | null;  // gasto ÷ ganhos
+  roas: number | null; // faturamento ÷ gasto
+};
+
+/**
+ * Painel de campanhas (tipo UTMIFY): cruza o FUNIL do CRM (leads por campanha, pela
+ * coorte do período) com o GASTO da Meta (meta_campaign_spend_daily, nível anúncio
+ * agregado por campanha). Chave = campaign_id (o que casa com o gasto); o nome vem do
+ * utm_campaign do lead ou do campaign_name da Meta. Campanhas com gasto mas sem lead
+ * atribuído aparecem com leads=0 (pra você ver dinheiro sem retorno).
+ */
+export function buildCampaignReport(
+  leads: Lead[], range: ResolvedRange, campaignDays: MetaCampaignSpendDay[],
+): CampaignReportRow[] {
+  // 1) funil por campaign_id (fallback: nome da campanha, quando não veio o id)
+  const base = groupAds(leads, range, (l) => {
+    const id = (l.campaign_id || "").toString().trim();
+    const name = (l.utm_campaign || "").toString().trim();
+    const key = id || name;
+    if (!key) return null;
+    return { key, label: name || id };
+  });
+
+  // 2) gasto da Meta por campaign_id dentro da janela + nome da campanha
+  const startKey = range.start ? format(range.start, "yyyy-MM-dd") : null;
+  const endKey = format(range.end, "yyyy-MM-dd");
+  const spendById = new Map<string, number>();
+  const nameById = new Map<string, string>();
+  for (const r of campaignDays) {
+    if (startKey && r.day < startKey) continue;
+    if (r.day > endKey) continue;
+    const id = (r.campaign_id || "").trim();
+    if (!id) continue;
+    spendById.set(id, (spendById.get(id) || 0) + (Number(r.spend) || 0));
+    if (r.campaign_name) nameById.set(id, r.campaign_name);
+  }
+
+  const withSpend = (g: AdGroupStat): CampaignReportRow => {
+    const spend = spendById.get(g.key) || 0;
+    return {
+      ...g,
+      campaignId: g.key,
+      spend,
+      cpl: spend > 0 && g.leads > 0 ? spend / g.leads : null,
+      cac: spend > 0 && g.ganhos > 0 ? spend / g.ganhos : null,
+      roas: spend > 0 ? g.faturamento / spend : null,
+    };
+  };
+
+  const rows = base.map(withSpend);
+
+  // 3) campanhas com GASTO mas sem lead atribuído no período (leads=0)
+  for (const [id, spend] of spendById) {
+    if (spend <= 0 || rows.some((r) => r.campaignId === id)) continue;
+    rows.push({
+      key: id, label: nameById.get(id) || id,
+      leads: 0, qualificados: 0, agendados: 0, ganhos: 0, perdidos: 0,
+      faturamento: 0, convLead: 0, ticket: 0,
+      campaignId: id, spend, cpl: null, cac: null, roas: null,
+    });
+  }
+
+  return rows.sort((a, b) => b.spend - a.spend || b.leads - a.leads);
 }
