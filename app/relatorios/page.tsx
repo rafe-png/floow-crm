@@ -45,7 +45,7 @@ import {
   resolveRange,
   type CallEventLite,
 } from "@/lib/reports";
-import { SEGMENTO_LABELS, STATUS_COLORS, UF_LABELS } from "@/lib/types";
+import { canSeeSdrReport, SEGMENTO_LABELS, STATUS_COLORS, UF_LABELS } from "@/lib/types";
 
 // Busca TODOS os lead_events que batem nos filtros, paginando de 1000 em 1000 —
 // o PostgREST/Supabase corta em 1000 por request (o "Max rows" do projeto ignora
@@ -69,7 +69,7 @@ async function fetchAllLeadEvents<T>(select: string, eqs: Record<string, string>
 
 export default function RelatoriosPage() {
   const { isAdmin, currentMember } = useTeamContext();
-  const allowed = isAdmin || currentMember?.role === "SDR";
+  const allowed = canSeeSdrReport(currentMember, isAdmin);
   if (!allowed) {
     return (
       <>

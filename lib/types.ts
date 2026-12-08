@@ -36,6 +36,20 @@ export function isAdminEmail(email: string | null | undefined): boolean {
   return !!email && email.toLowerCase() === ADMIN_EMAIL;
 }
 
+// Emails que, além do admin e dos SDRs, enxergam o relatório de performance de SDR.
+// Caso do Leo: a conta de login dele é Closer, mas ele também agenda, e o Rafe pediu
+// pra liberar o relatório pra ele (dez/2026).
+export const EXTRA_REPORT_EMAILS = ["leo@floowdigital.com"];
+
+export function canSeeSdrReport(
+  member: { role?: string | null; email?: string | null } | null | undefined,
+  isAdmin: boolean,
+): boolean {
+  if (isAdmin) return true;
+  if (member?.role === "SDR") return true;
+  return !!member?.email && EXTRA_REPORT_EMAILS.includes(member.email.toLowerCase());
+}
+
 // Etapas que o SDR trabalha (cor normal, SDR pode mover). Da reunião agendada
 // em diante o Closer "pega o bastão": etapas mais escuras e bloqueadas pro SDR.
 // Etapas que o SDR pode mover. Inclui "desqualificado"/"sem_resposta" (saída de
@@ -446,7 +460,7 @@ export type NewTaskInput = {
 // ============================================================
 // Tarefas tipadas (agenda + tarefa que nasce do funil)
 // ============================================================
-export type TaskTipo = "qualificar" | "agendar" | "lembrete_reuniao" | "follow_up" | "pos_venda" | "outro";
+export type TaskTipo = "qualificar" | "agendar" | "lembrete_reuniao" | "follow_up" | "pos_venda" | "sinal" | "outro";
 
 export const TASK_TIPO_LABELS: Record<TaskTipo, string> = {
   qualificar: "Qualificar",
@@ -454,16 +468,17 @@ export const TASK_TIPO_LABELS: Record<TaskTipo, string> = {
   lembrete_reuniao: "Lembrete de reunião",
   follow_up: "Follow-up",
   pos_venda: "Pós-venda",
+  sinal: "Sinal",
   outro: "Outro",
 };
 export const TASK_TIPO_ICONS: Record<TaskTipo, string> = {
-  qualificar: "🔍", agendar: "📅", lembrete_reuniao: "⏰", follow_up: "🔁", pos_venda: "🎁", outro: "📌",
+  qualificar: "🔍", agendar: "📅", lembrete_reuniao: "⏰", follow_up: "🔁", pos_venda: "🎁", sinal: "🔔", outro: "📌",
 };
 export const TASK_TIPO_COLORS: Record<TaskTipo, string> = {
-  qualificar: "#38bdf8", agendar: "#f5c518", lembrete_reuniao: "#a78bfa", follow_up: "#fb923c", pos_venda: "#34d399", outro: "#71717a",
+  qualificar: "#38bdf8", agendar: "#f5c518", lembrete_reuniao: "#a78bfa", follow_up: "#fb923c", pos_venda: "#34d399", sinal: "#f43f5e", outro: "#71717a",
 };
 // Tipos oferecidos nos seletores (Outro fica de fora do fluxo padrão).
-export const TASK_TIPO_OPTIONS: TaskTipo[] = ["qualificar", "agendar", "lembrete_reuniao", "follow_up", "pos_venda"];
+export const TASK_TIPO_OPTIONS: TaskTipo[] = ["qualificar", "agendar", "lembrete_reuniao", "follow_up", "pos_venda", "sinal"];
 
 // Ao mover o lead pra essa etapa, sugere criar uma tarefa desse tipo (popup).
 export const STAGE_TASK_TIPO: Partial<Record<LeadStatus, TaskTipo>> = {
