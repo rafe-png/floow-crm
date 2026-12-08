@@ -27,18 +27,22 @@ function startOfIsoWeek(d: Date) {
   return x;
 }
 
-// Contagem estável: usa timestamps fotográficos (agendado_em/ganho_em).
-// Uma vez agendada, conta no dia do agendamento pra sempre — mesmo que
-// o card depois saia da etapa.
+// Meta do SDR = agendamentos, contados pela DATA DA REUNIÃO (data_agendamento),
+// igual à Agenda e aos relatórios. Janela COM limite superior: data_agendamento
+// pode ser futura (reunião marcada pra frente) — sem o teto, reuniões de semanas
+// futuras inflavam o contador. (Reagendar move a reunião de dia; no-show limpa
+// data_agendamento e sai da contagem.)
 function countForSdr(leads: Lead[]) {
-  const today = startOfDay(new Date());
+  const dayStart = startOfDay(new Date());
+  const dayEnd = new Date(dayStart); dayEnd.setDate(dayStart.getDate() + 1);
   const weekStart = startOfIsoWeek(new Date());
+  const weekEnd = new Date(weekStart); weekEnd.setDate(weekStart.getDate() + 7);
   let day = 0, week = 0;
   for (const l of leads) {
-    if (!l.agendado_em) continue;
-    const ts = new Date(l.agendado_em);
-    if (ts >= today) day++;
-    if (ts >= weekStart) week++;
+    if (!l.data_agendamento) continue;
+    const ts = new Date(l.data_agendamento);
+    if (ts >= dayStart && ts < dayEnd) day++;
+    if (ts >= weekStart && ts < weekEnd) week++;
   }
   return { day, week };
 }
@@ -108,7 +112,7 @@ export function TopBar({ title, onNewLead }: Props) {
       </div>
 
       {/* Metas */}
-      <div className="flex flex-wrap items-center gap-4 border-t border-zinc-900/60 px-4 py-2.5 sm:px-6">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-zinc-900/60 px-4 py-2.5 sm:gap-4 sm:px-6">
         <MetaBlock
           owner="SDR"
           label="SDR · agendamentos"
@@ -173,7 +177,7 @@ function MetaBlock({
   const dot = color === "sky" ? "bg-sky-400" : "bg-fuchsia-400";
 
   return (
-    <div className="flex min-w-[280px] flex-1 items-center gap-3">
+    <div className="flex min-w-[150px] flex-1 items-center gap-2 sm:min-w-[280px] sm:gap-3">
       <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
       <div className="flex flex-1 flex-col">
         <div className="mb-1 flex items-center justify-between text-[10px] font-medium uppercase tracking-wide text-zinc-500">

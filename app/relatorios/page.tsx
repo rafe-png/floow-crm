@@ -136,7 +136,7 @@ function RelatoriosInner() {
     return {
       ...t,
       taxaQualif: t.recebidos > 0 ? (t.qualificados / t.recebidos) * 100 : 0,
-      comparecimento: t.agendadas > 0 ? (t.realizadas / t.agendadas) * 100 : 0,
+      comparecimento: t.realizadas + t.noShow > 0 ? (t.realizadas / (t.realizadas + t.noShow)) * 100 : 0,
       qualidadeAgendamento: t.agendadas > 0 ? (t.agendadasVenda / t.agendadas) * 100 : 0,
     };
   }, [sdrInsights]);
@@ -357,14 +357,20 @@ function RelatoriosInner() {
       const sdr = l?.sdr_responsavel ?? null;
       if (e.to_status === "pre_qualificado") { preSet.add(e.lead_id); addTo(preBySdr, sdr, e.lead_id); }
       if (e.to_status && QUALIFIED_PLUS.has(e.to_status)) { quSet.add(e.lead_id); addTo(quBySdr, sdr, e.lead_id); }
-      // Reuniões AGENDADAS = quem entrou em "reunião agendada" no período (fonte real,
-      // por evento — o campo agendado_em não atualiza em reagendamento).
-      if (e.to_status === "reuniao_agendada") { agSet.add(e.lead_id); addTo(agBySdr, sdr, e.lead_id); }
       // Follow-up: entrou no período E continua em follow-up (bate com a coluna).
       if (e.to_status === "follow_up" && l?.status === "follow_up") { fuTotalSet.add(e.lead_id); addTo(fuByCloser, l?.closer_responsavel, e.lead_id); }
     }
     // Pré-qualificado não conta quem já avançou pra qualificado+ (evita dobra).
     for (const id of quSet) { preSet.delete(id); for (const s of preBySdr.values()) s.delete(id); }
+
+    // Reuniões AGENDADAS = reunião com data no período (data_agendamento), IGUAL À
+    // AGENDA, atribuída a quem marcou (agendado_por, caindo pro dono). Bate com os
+    // cards de SDR (buildSdrInsights) e com a agenda.
+    for (const l of leads) {
+      if (!inR(l.data_agendamento)) continue;
+      agSet.add(l.id);
+      addTo(agBySdr, l.agendado_por ?? l.sdr_responsavel, l.id);
+    }
 
     // Split das agendadas por data da reunião: pra HOJE vs futuras (só no relatório do dia).
     const _todayEnd = new Date(); _todayEnd.setHours(23, 59, 59, 999);
@@ -704,7 +710,7 @@ function RelatoriosInner() {
             <Kpi label="Negócios ganhos"       value={kpis.ganhos.toString()} accent="emerald" />
             <Kpi label="Win rate"              value={fmtPct(kpis.winRate)} hint="ganho ÷ (ganho + perdido)" accent="yellow" />
             <Kpi label="Conversão do Closer"   value={fmtPct(kpis.conversionRate)} hint="ganho ÷ reuniões realizadas" accent="emerald" />
-            <Kpi label="No show"               value={fmtPct(kpis.noShowRate)} hint="no_show ÷ agendamentos" accent="rose" />
+            <Kpi label="No show"               value={fmtPct(kpis.noShowRate)} hint="no_show ÷ (realizadas + no_show)" accent="rose" />
             <Kpi label="Tempo médio fechar"
               value={kpis.tempoMedioFechamentoDias != null ? `${kpis.tempoMedioFechamentoDias.toFixed(1)}d` : "—"}
               hint="agendar → ganhar"
@@ -943,7 +949,7 @@ function RelatoriosInner() {
             <Kpi label="Qualificados" value={sdrTotals.qualificados.toString()} hint={`${fmtPct(sdrTotals.taxaQualif)} dos recebidos`} accent="yellow" />
             <Kpi label="Agendamentos" value={sdrTotals.agendadas.toString()} />
             <Kpi label="Reuniões" value={sdrTotals.realizadas.toString()} accent="emerald" />
-            <Kpi label="Comparecimento" value={fmtPct(sdrTotals.comparecimento)} hint="realizadas ÷ agendadas" accent="emerald" />
+            <Kpi label="Comparecimento" value={fmtPct(sdrTotals.comparecimento)} hint="realizadas ÷ (realizadas + no-show)" accent="emerald" />
             <Kpi label="Agend. → venda" value={`${sdrTotals.agendadasVenda}/${sdrTotals.agendadas}`} hint={`qualidade: ${fmtPct(sdrTotals.qualidadeAgendamento)}`} accent="emerald" />
             <Kpi label="No-shows" value={sdrTotals.noShow.toString()} accent="rose" />
           </section>
@@ -959,7 +965,6 @@ function RelatoriosInner() {
             ) : (
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {sdrInsights.map((s) => {
-                  const pend = Math.max(0, s.agendadas - s.realizadas - s.noShow);
                   return (
                     <div key={s.name} className="rounded-xl border border-zinc-900 bg-zinc-950/60 p-4">
                       <div className="mb-3 flex items-center gap-2">
@@ -977,11 +982,10 @@ function RelatoriosInner() {
                       </div>
                       <Meter label="Taxa de qualificação" pct={s.recebidos > 0 ? (s.qualificados / s.recebidos) * 100 : 0} />
                       <SegBar
-                        total={s.agendadas}
+                        total={s.realizadas + s.noShow}
                         segs={[
                           { value: s.realizadas, cls: "bg-emerald-500", label: "Realizadas" },
                           { value: s.noShow, cls: "bg-amber-500", label: "No-show" },
-                          { value: pend, cls: "bg-zinc-700", label: "Aguardando" },
                         ]}
                       />
                       <Meter label="Comparecimento" pct={s.comparecimento} />

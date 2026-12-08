@@ -32,18 +32,21 @@ function startOfMonth(d: Date) {
   return x;
 }
 
-// Contagem estável usando agendado_em / ganho_em (one-shot na transição).
-// Agendou hoje → conta hoje pra sempre; ganhou hoje → conta hoje pra sempre.
+// Meta SDR = agendamentos pela DATA DA REUNIÃO (data_agendamento, igual à agenda);
+// meta Closer = vendas por ganho_em. Janela COM limite superior: data_agendamento
+// pode ser futura, então sem o teto reuniões de semanas/meses à frente inflavam.
 function countWeekMonth(leads: Lead[], owner: Owner) {
-  const week = startOfIsoWeek(new Date());
-  const month = startOfMonth(new Date());
+  const weekStart = startOfIsoWeek(new Date());
+  const weekEnd = new Date(weekStart); weekEnd.setDate(weekStart.getDate() + 7);
+  const monthStart = startOfMonth(new Date());
+  const monthEnd = new Date(monthStart); monthEnd.setMonth(monthStart.getMonth() + 1);
   let w = 0, m = 0;
   for (const l of leads) {
-    const tsField = owner === "SDR" ? l.agendado_em : l.ganho_em;
+    const tsField = owner === "SDR" ? l.data_agendamento : l.ganho_em;
     if (!tsField) continue;
     const ref = new Date(tsField);
-    if (ref >= week) w++;
-    if (ref >= month) m++;
+    if (ref >= weekStart && ref < weekEnd) w++;
+    if (ref >= monthStart && ref < monthEnd) m++;
   }
   return { week: w, month: m };
 }

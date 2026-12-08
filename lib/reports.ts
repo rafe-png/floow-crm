@@ -264,16 +264,28 @@ function inRange(iso: string | null, range: ResolvedRange): boolean {
   return t <= range.end;
 }
 
+// Atribuição do AGENDAMENTO = quem marcou a reunião (`agendado_por`, IGUAL À
+// AGENDA), caindo pro dono do lead quando não há (leads antigos). Obs.: no-show
+// limpa `agendado_por`, então métricas de no-show usam `sdr_responsavel`.
+function agendadoPor(l: Lead): string | null {
+  return l.agendado_por ?? l.sdr_responsavel;
+}
+
 /**
- * KPIs do período. IMPORTANTE: cada atividade é contada pela DATA DO EVENTO
- * (agendado_em, reuniao_realizada_em, ganho_em, perdido_em, last_no_show_em),
+ * KPIs do período. IMPORTANTE: cada atividade é contada pela DATA DO EVENTO,
  * não pela data de entrada do lead. Assim "reuniões realizadas hoje" conta uma
  * reunião feita hoje mesmo que o lead tenha entrado semana passada.
+ *   - agendamentos: pela DATA DA REUNIÃO (`data_agendamento`) — IGUAL À AGENDA.
+ *   - realizadas/ganhos/perdidos/no-show: reuniao_realizada_em / ganho_em /
+ *     perdido_em / last_no_show_em.
  * `leads` deve ser a lista COMPLETA (não pré-filtrada por período).
  */
 export function buildCoreKpis(leads: Lead[], range: ResolvedRange): CoreKpis {
   const totalLeads = leads.filter((l) => inRange(l.created_at, range)).length; // entraram no período
-  const agendamentos = leads.filter((l) => inRange(l.agendado_em, range)).length;
+  // Agendamentos = reuniões com data marcada no período (data_agendamento),
+  // batendo 100% com a Agenda. (No-show limpa data_agendamento → não entra aqui;
+  // aparece em noShow, via last_no_show_em.)
+  const agendamentos = leads.filter((l) => inRange(l.data_agendamento, range)).length;
   const reunioesRealizadas = leads.filter((l) => inRange(l.reuniao_realizada_em, range)).length;
   const ganhos = leads.filter((l) => inRange(l.ganho_em, range)).length;
   const perdidos = leads.filter((l) => inRange(l.perdido_em, range)).length;
@@ -283,7 +295,8 @@ export function buildCoreKpis(leads: Lead[], range: ResolvedRange): CoreKpis {
   // Conversão do Closer = vendas ÷ reuniões que REALMENTE aconteceram (não conta
   // no-show, que não é responsabilidade de conversão do Closer).
   const conversionRate = reunioesRealizadas > 0 ? (ganhos / reunioesRealizadas) * 100 : 0;
-  const noShowRate = agendamentos > 0 ? (noShow / agendamentos) * 100 : 0;
+  // No-show entre as reuniões que chegaram a um desfecho (realizou ou faltou).
+  const noShowRate = reunioesRealizadas + noShow > 0 ? (noShow / (reunioesRealizadas + noShow)) * 100 : 0;
 
   // Faturamento = ganhos DO PERÍODO (por ganho_em).
   const ganhosComValor = leads.filter((l) => inRange(l.ganho_em, range) && l.valor);
@@ -367,13 +380,13 @@ export function buildDisqualReasons(leads: Lead[]): DisqualReasonStat[] {
 
 export type PersonStat = { name: string; agendamentos: number; ganhos: number; faturamento: number };
 
-// Performance por pessoa NO PERÍODO: agendou (agendado_em) e ganhou (ganho_em)
+// Performance por pessoa NO PERÍODO: agendou (data_agendamento) e ganhou (ganho_em)
 // contados pela data do evento no intervalo. `leads` = lista completa.
 export function buildPersonStats(leads: Lead[], role: "SDR" | "Closer", range: ResolvedRange): PersonStat[] {
   const field = role === "SDR" ? "sdr_responsavel" : "closer_responsavel";
   const map = new Map<string, PersonStat>();
   for (const l of leads) {
-    const agendou = inRange(l.agendado_em, range);
+    const agendou = inRange(l.data_agendamento, range);
     const ganhou = inRange(l.ganho_em, range);
     if (!agendou && !ganhou) continue;
     const name = (l[field] as string | null) ?? "Não atribuído";
@@ -392,18 +405,19 @@ export function buildPersonStats(leads: Lead[], role: "SDR" | "Closer", range: R
 // Insights de performance por SDR e por Closer (tudo pela DATA DO EVENTO)
 // ============================================================
 
-// SDR: agendou (agendado_em), a reunião aconteceu (reuniao_realizada_em = saiu de
-// reunião agendada p/ follow-up/ganho/perdido) e no-show (last_no_show_em).
+// SDR (IGUAL À AGENDA): agendou = reunião com data no período (data_agendamento),
+// atribuída a quem marcou (agendado_por). A reunião aconteceu (reuniao_realizada_em)
+// e no-show (last_no_show_em). Recebidos/qualificados ficam pelo dono (sdr_responsavel).
 export type SdrInsight = {
   name: string;
   recebidos: number;      // leads que entraram pro SDR no período (por created_at)
   qualificados: number;   // desses, quantos chegaram à etapa "Qualificado" ou além
-  agendadas: number;
-  agendadasVenda: number; // vendas (ganho) do SDR no período, por data do ganho (ganho_em)
-  realizadas: number;
-  noShow: number;
-  comparecimento: number; // realizadas ÷ agendadas (%)
-  qualidadeAgendamento: number; // agendadasVenda ÷ agendadas (%) — eficiência agendou→vendeu
+  agendadas: number;      // reuniões com data no período (data_agendamento) — igual à agenda
+  agendadasVenda: number; // dessas reuniões, quantas viraram venda (ganho_em preenchido)
+  realizadas: number;     // reuniões realizadas no período (reuniao_realizada_em)
+  noShow: number;         // no-shows no período (last_no_show_em)
+  comparecimento: number; // realizadas ÷ (realizadas + no-show) (%)
+  qualidadeAgendamento: number; // agendadasVenda ÷ agendadas (%) — qualidade do agendamento
 };
 
 // Etapas que significam "o lead foi qualificado" ("Qualificado" = em_agendamento
@@ -430,18 +444,23 @@ export function buildSdrInsights(leads: Lead[], range: ResolvedRange, seedNames:
       c.recebidos++;
       if (QUALIFIED_STATUSES.has(l.status)) c.qualificados++;
     }
-    if (inRange(l.agendado_em, range)) cell(l.sdr_responsavel).agendadas++;
-    // Agendamentos que viraram venda = vendas (ganho) do SDR NO PERÍODO, pela data
-    // do ganho (ganho_em) — mesma base que o relatório do Closer usa pra "ganhos".
-    // Atribuído ao SDR dono do lead (sdr_responsavel).
-    if (inRange(l.ganho_em, range)) cell(l.sdr_responsavel).agendadasVenda++;
-    if (inRange(l.reuniao_realizada_em, range)) cell(l.sdr_responsavel).realizadas++;
+    // Agendamentos (IGUAL À AGENDA) = reunião com data no período (data_agendamento),
+    // atribuída a quem marcou (agendado_por). Dessas, quantas viraram venda (ganho_em,
+    // em qualquer momento) → qualidade do agendamento. Reunião ganha mantém data_agendamento.
+    if (inRange(l.data_agendamento, range)) {
+      const c = cell(agendadoPor(l));
+      c.agendadas++;
+      if (l.ganho_em) c.agendadasVenda++;
+    }
+    // Realizadas: mesma atribuição de quem marcou (o lead realizado mantém agendado_por).
+    if (inRange(l.reuniao_realizada_em, range)) cell(agendadoPor(l)).realizadas++;
+    // No-show limpa agendado_por → atribui pelo dono do lead (sdr_responsavel).
     if (inRange(l.last_no_show_em, range)) cell(l.sdr_responsavel).noShow++;
   }
   return Array.from(map.entries())
     .map(([name, v]) => ({
       name, ...v,
-      comparecimento: v.agendadas > 0 ? (v.realizadas / v.agendadas) * 100 : 0,
+      comparecimento: v.realizadas + v.noShow > 0 ? (v.realizadas / (v.realizadas + v.noShow)) * 100 : 0,
       qualidadeAgendamento: v.agendadas > 0 ? (v.agendadasVenda / v.agendadas) * 100 : 0,
     }))
     .sort((a, b) => b.recebidos - a.recebidos || b.agendadas - a.agendadas);
@@ -512,7 +531,7 @@ export function buildSegmentStats(leads: Lead[]): SegmentStat[] {
     };
     cur.leads++;
     if (wasQualified(l)) cur.qualificados++;
-    if (l.agendado_em) cur.agendamentos++;
+    if (l.data_agendamento) cur.agendamentos++;
     if (l.status === "negocio_ganho") {
       cur.ganhos++;
       if (l.valor) cur.faturamento += Number(l.valor);
@@ -590,7 +609,7 @@ export type CallSdrStat = CallCounters & {
 export type CallStats = CallCounters & {
   taxaAtendimento: number;
   leadsUnicos: number;       // leads distintos ligados (geral)
-  leadsAgendados: number;    // desses, quantos chegaram a agendar (agendado_em)
+  leadsAgendados: number;    // desses, quantos chegaram a agendar (data_agendamento)
   leadsGanhos: number;       // desses, quantos fecharam (negócio ganho)
   mediaPorDia: number;       // ligações ÷ dias com ligação
   avgResponseMs: number | null; // tempo MÉDIO de resposta: entrada do lead → 1ª ligação (no período)
@@ -648,7 +667,7 @@ export function buildCallStats(events: CallEventLite[], leads: Lead[], range: Re
   for (const id of overallLeads) {
     const l = byId.get(id);
     if (!l) continue;
-    if (l.agendado_em) leadsAgendados++;
+    if (l.data_agendamento) leadsAgendados++;
     if (l.status === "negocio_ganho") leadsGanhos++;
   }
 
@@ -757,7 +776,7 @@ export function buildSourceStats(leads: Lead[]): SourceStat[] {
     };
     cur.leads++;
     if (wasQualified(l)) cur.qualificados++;
-    if (l.agendado_em) cur.agendamentos++;
+    if (l.data_agendamento) cur.agendamentos++;
     if (l.status === "negocio_ganho") {
       cur.ganhos++;
       if (l.valor) cur.faturamento += Number(l.valor);
@@ -788,7 +807,7 @@ function matchesOutcome(l: Lead, outcome: GeoOutcome): boolean {
   switch (outcome) {
     case "ganhos": return l.status === "negocio_ganho";
     case "perdidos": return l.status === "negocio_perdido";
-    case "agendados": return !!l.agendado_em;
+    case "agendados": return !!l.data_agendamento;
     default: return true;
   }
 }
@@ -942,7 +961,7 @@ export function buildCreativeReport(leads: Lead[], range: ResolvedRange): Creati
       c.leads++;
       if (QUALIFIED_STATUSES.has(l.status)) c.qualificados++;
     }
-    if (inRange(l.agendado_em, range)) cell(k, disp).agendadas++;
+    if (inRange(l.data_agendamento, range)) cell(k, disp).agendadas++;
     if (inRange(l.reuniao_realizada_em, range)) cell(k, disp).realizadas++;
     if (inRange(l.ganho_em, range)) {
       const c = cell(k, disp);
@@ -985,7 +1004,7 @@ export function buildCreativeMonthly(leads: Lead[], months = 6): CreativePeriodP
   for (const l of leads) {
     if (!isCreative(l)) continue;
     const cm = mk(l.created_at); if (cm && idx.has(cm)) idx.get(cm)!.leads++;
-    const am = mk(l.agendado_em); if (am && idx.has(am)) idx.get(am)!.agendadas++;
+    const am = mk(l.data_agendamento); if (am && idx.has(am)) idx.get(am)!.agendadas++;
     const gm = mk(l.ganho_em); if (gm && idx.has(gm)) { const p = idx.get(gm)!; p.ganhos++; if (l.valor) p.faturamento += Number(l.valor); }
   }
   return out;
@@ -1009,7 +1028,7 @@ export function buildCreativeWeekly(leads: Lead[], range: ResolvedRange): Creati
     if (!isCreative(l)) continue;
     for (const w of weeks) {
       if (inWk(l.created_at, w.s, w.e)) w.p.leads++;
-      if (inWk(l.agendado_em, w.s, w.e)) w.p.agendadas++;
+      if (inWk(l.data_agendamento, w.s, w.e)) w.p.agendadas++;
       if (inWk(l.ganho_em, w.s, w.e)) { w.p.ganhos++; if (l.valor) w.p.faturamento += Number(l.valor); }
     }
   }
@@ -1061,7 +1080,7 @@ export function buildLeadsCsv(leads: Lead[]): string {
     "Valor",
     "SDR responsável",
     "Closer responsável",
-    "Agendado em",
+    "Data da reunião",
     "Ganho em",
     "Local",
     "Estoque",
@@ -1089,7 +1108,7 @@ export function buildLeadsCsv(leads: Lead[]): string {
     l.valor ?? "",
     l.sdr_responsavel ?? "",
     l.closer_responsavel ?? "",
-    l.agendado_em ?? "",
+    l.data_agendamento ?? "",
     l.ganho_em ?? "",
     l.local ?? "",
     l.estoque ?? "",
@@ -1385,8 +1404,8 @@ export function buildWonByWeekday(leads: Lead[], range: ResolvedRange): WonWeekd
 // ============================================================
 // REUNIÕES POR DIA DA SEMANA — agendadas × realizadas e no-show (Insights).
 // Cada série bate com os KPIs do topo (mesmos filtros de período por data do
-// evento): agendadas=agendado_em · realizadas=reuniao_realizada_em · no-show=
-// last_no_show_em. O EIXO é o dia da semana da REUNIÃO (data_agendamento; p/
+// evento): agendadas=data_agendamento (igual à agenda) · realizadas=reuniao_realizada_em
+// · no-show=last_no_show_em. O EIXO é o dia da semana da REUNIÃO (data_agendamento; p/
 // no-show, last_no_show_em = a reunião perdida). Comparecimento e % de no-show
 // são calculados sobre reuniões que tiveram desfecho (realizada + no-show), o
 // que mantém a taxa entre 0–100% independente de bordas de período. Ordem Seg→Dom.
@@ -1395,7 +1414,7 @@ export type MeetingWeekdayRow = {
   dow: number;              // 0=Dom .. 6=Sáb
   label: string;            // "Seg"
   fullLabel: string;        // "Segunda-feira"
-  agendadas: number;        // reuniões agendadas (agendado_em no período)
+  agendadas: number;        // reuniões agendadas (data_agendamento no período)
   realizadas: number;       // reuniões realizadas (reuniao_realizada_em no período)
   noShow: number;           // no-shows (last_no_show_em no período)
   comparecimento: number;   // realizadas ÷ (realizadas + no-show) · %
@@ -1423,10 +1442,10 @@ export function buildMeetingsByWeekday(leads: Lead[], range: ResolvedRange): Mee
   const dowOf = (iso: string | null) => (iso ? new Date(iso).getDay() : null);
 
   for (const l of leads) {
-    // Agendada: entrou em "reunião agendada" no período. Dia = o da reunião
-    // (data_agendamento; se já no-showou, data_agendamento foi limpo → usa last_no_show_em).
-    if (inRange(l.agendado_em, range)) {
-      const w = dowOf(l.data_agendamento ?? l.last_no_show_em);
+    // Agendada (IGUAL À AGENDA): reunião com data no período (data_agendamento).
+    // Dia = o da reunião. (No-show limpa data_agendamento → cai só na série noShow.)
+    if (inRange(l.data_agendamento, range)) {
+      const w = dowOf(l.data_agendamento);
       if (w != null) agendadas[w]++;
     }
     // Realizada: a reunião aconteceu no período. Dia = o da reunião.
@@ -1498,7 +1517,7 @@ function groupAds(leads: Lead[], range: ResolvedRange, keyOf: (l: Lead) => { key
     if (!g) { g = { key: k.key, label: k.label, leads: 0, qualificados: 0, agendados: 0, ganhos: 0, perdidos: 0, faturamento: 0, convLead: 0, ticket: 0 }; m.set(k.key, g); }
     g.leads++;
     if (QUALIFIED_STATUSES.has(l.status)) g.qualificados++;
-    if (l.agendado_em || ["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"].includes(l.status)) g.agendados++;
+    if (l.data_agendamento || ["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"].includes(l.status)) g.agendados++;
     if (l.status === "negocio_ganho") { g.ganhos++; g.faturamento += Number(l.valor ?? 0); }
     if (l.status === "negocio_perdido") g.perdidos++;
   }
@@ -1531,7 +1550,7 @@ function funnelOf(ls: Lead[]) {
   for (const l of ls) {
     leads++;
     if (QUALIFIED_STATUSES.has(l.status)) qualificados++;
-    if (l.agendado_em || ["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"].includes(l.status)) agendados++;
+    if (l.data_agendamento || ["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"].includes(l.status)) agendados++;
     if (l.status === "negocio_ganho") { ganhos++; faturamento += Number(l.valor ?? 0); }
     if (l.status === "negocio_perdido") perdidos++;
   }
