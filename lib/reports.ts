@@ -399,11 +399,11 @@ export type SdrInsight = {
   recebidos: number;      // leads que entraram pro SDR no período (por created_at)
   qualificados: number;   // desses, quantos chegaram à etapa "Qualificado" ou além
   agendadas: number;
-  agendadasVenda: number; // dos agendamentos do período, quantos JÁ viraram venda (coorte)
+  agendadasVenda: number; // vendas (ganho) do SDR no período, por data do ganho (ganho_em)
   realizadas: number;
   noShow: number;
   comparecimento: number; // realizadas ÷ agendadas (%)
-  qualidadeAgendamento: number; // agendadasVenda ÷ agendadas (%) — qualidade do agendamento
+  qualidadeAgendamento: number; // agendadasVenda ÷ agendadas (%) — eficiência agendou→vendeu
 };
 
 // Etapas que significam "o lead foi qualificado" ("Qualificado" = em_agendamento
@@ -430,14 +430,11 @@ export function buildSdrInsights(leads: Lead[], range: ResolvedRange, seedNames:
       c.recebidos++;
       if (QUALIFIED_STATUSES.has(l.status)) c.qualificados++;
     }
-    if (inRange(l.agendado_em, range)) {
-      const c = cell(l.sdr_responsavel);
-      c.agendadas++;
-      // Qualidade do agendamento = coorte: dos agendamentos feitos no período,
-      // quantos JÁ viraram venda (ganho_em preenchido, mesmo que o ganho tenha
-      // ocorrido depois do período). Numerador ⊆ denominador (agendadas).
-      if (l.ganho_em) c.agendadasVenda++;
-    }
+    if (inRange(l.agendado_em, range)) cell(l.sdr_responsavel).agendadas++;
+    // Agendamentos que viraram venda = vendas (ganho) do SDR NO PERÍODO, pela data
+    // do ganho (ganho_em) — mesma base que o relatório do Closer usa pra "ganhos".
+    // Atribuído ao SDR dono do lead (sdr_responsavel).
+    if (inRange(l.ganho_em, range)) cell(l.sdr_responsavel).agendadasVenda++;
     if (inRange(l.reuniao_realizada_em, range)) cell(l.sdr_responsavel).realizadas++;
     if (inRange(l.last_no_show_em, range)) cell(l.sdr_responsavel).noShow++;
   }

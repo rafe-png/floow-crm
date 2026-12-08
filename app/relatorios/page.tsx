@@ -433,7 +433,7 @@ function RelatoriosInner() {
       `Leads pré-qualificados totais${suf}: ${preSet.size}\n` +
       `Leads qualificados em agendamento totais${suf}: ${quSet.size}\n` +
       `Reuniões agendadas totais${suf}: ${agSet.size}${isToday && agSet.size > 0 ? ` (${agHoje} p/ hoje · ${agFut} futuras)` : ""}\n` +
-      `Agendamentos que viraram venda totais${suf}: ${sdrTotals.agendadasVenda} de ${sdrTotals.agendadas} (${fmtPct(sdrTotals.qualidadeAgendamento)})\n` +
+      `Agendamentos que viraram venda totais${suf}: ${sdrTotals.agendadasVenda} (${fmtPct(sdrTotals.qualidadeAgendamento)} dos ${sdrTotals.agendadas} agendamentos)\n` +
       `Negócios em follow-up totais${suf}: ${fuTotalSet.size}\n` +
       `Negócios ganhos totais${suf}: ${kpis.ganhos}\n` +
       `Negócios perdidos totais${suf}: ${kpis.perdidos}`,
@@ -451,7 +451,7 @@ function RelatoriosInner() {
         `Leads pré-qualificados${suf}: ${preCount(name)}\n` +
         `Leads qualificados em agendamento${suf}: ${quCount(name)}\n` +
         `Reuniões agendadas${suf}: ${agCount(name)}\n` +
-        `Agendamentos que viraram venda${suf}: ${s?.agendadasVenda ?? 0} de ${s?.agendadas ?? 0} (${fmtPct(s?.qualidadeAgendamento ?? 0)})`,
+        `Agendamentos que viraram venda${suf}: ${s?.agendadasVenda ?? 0} (${fmtPct(s?.qualidadeAgendamento ?? 0)} dos ${s?.agendadas ?? 0} agendamentos)`,
       );
     }
 
@@ -944,7 +944,7 @@ function RelatoriosInner() {
             <Kpi label="Agendamentos" value={sdrTotals.agendadas.toString()} />
             <Kpi label="Reuniões" value={sdrTotals.realizadas.toString()} accent="emerald" />
             <Kpi label="Comparecimento" value={fmtPct(sdrTotals.comparecimento)} hint="realizadas ÷ agendadas" accent="emerald" />
-            <Kpi label="Agend. → venda" value={fmtPct(sdrTotals.qualidadeAgendamento)} hint={`${sdrTotals.agendadasVenda} de ${sdrTotals.agendadas} viraram venda`} accent="emerald" />
+            <Kpi label="Agend. → venda" value={`${sdrTotals.agendadasVenda}/${sdrTotals.agendadas}`} hint={`qualidade: ${fmtPct(sdrTotals.qualidadeAgendamento)}`} accent="emerald" />
             <Kpi label="No-shows" value={sdrTotals.noShow.toString()} accent="rose" />
           </section>
 
@@ -986,19 +986,20 @@ function RelatoriosInner() {
                       />
                       <Meter label="Comparecimento" pct={s.comparecimento} />
 
-                      {/* Qualidade do agendamento — quantos agendamentos viraram venda */}
+                      {/* Agendamentos que viraram venda — taxa de qualidade (ganhos ÷ agendamentos) */}
                       <div className="mt-3 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.05] p-2.5">
                         <div className="flex items-baseline justify-between">
                           <span className="text-[11px] font-medium text-emerald-200">Agendamentos que viraram venda</span>
-                          <span className="text-sm font-bold tabular-nums text-emerald-300">
-                            {s.agendadasVenda}/{s.agendadas}
-                            <span className="ml-1.5 text-xs font-semibold text-emerald-400/80">{fmtPct(s.qualidadeAgendamento)}</span>
+                          <span className="tabular-nums">
+                            <span className="text-xl font-bold text-emerald-300">{s.agendadasVenda}</span>
+                            <span className="text-sm text-zinc-500">/{s.agendadas}</span>
+                            <span className="ml-1.5 text-xs font-semibold text-emerald-400/90">{fmtPct(s.qualidadeAgendamento)}</span>
                           </span>
                         </div>
                         <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-zinc-900">
                           <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.min(100, Math.max(0, s.qualidadeAgendamento))}%` }} />
                         </div>
-                        <p className="mt-1 text-[10px] text-zinc-500">qualidade do agendamento · a venda pode ter fechado depois</p>
+                        <p className="mt-1 text-[10px] text-zinc-500">taxa de qualidade do agendamento = ganhos ÷ agendamentos no período</p>
                       </div>
                     </div>
                   );
