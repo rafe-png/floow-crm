@@ -45055,12 +45055,28 @@ At\xE9 l\xE1`;
     for (const lead of list) {
       const digits = leadDigits(lead);
       const n = callsToday.get(lead.id) ?? 0;
-      const waBtn = digits ? h("button", { class: "floow-leaditem-wa", title: "Abrir conversa no WhatsApp" }, ["\u{1F4AC}"]) : document.createTextNode("");
-      if (digits) waBtn.addEventListener("click", (e) => {
-        e.stopPropagation();
-        openConversation(lead);
-      });
       const callBtn = digits ? buildLeadItemCallButton(lead) : document.createTextNode("");
+      let actionBtn = document.createTextNode("");
+      if (lead.instagram) {
+        const handle = lead.instagram.replace(/^@/, "");
+        const ig = h("a", {
+          class: "floow-leaditem-ig",
+          href: `https://instagram.com/${handle}`,
+          target: "_blank",
+          rel: "noopener",
+          title: `Abrir @${handle} no Instagram (aba nova \u2014 n\xE3o corta a liga\xE7\xE3o)`
+        });
+        ig.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1.2" fill="currentColor" stroke="none"/></svg>';
+        ig.addEventListener("click", (e) => e.stopPropagation());
+        actionBtn = ig;
+      } else if (digits) {
+        const wa = h("button", { class: "floow-leaditem-wa", title: "Abrir conversa no WhatsApp" }, ["\u{1F4AC}"]);
+        wa.addEventListener("click", (e) => {
+          e.stopPropagation();
+          openConversation(lead);
+        });
+        actionBtn = wa;
+      }
       const t = leadTemperature(lead, nowMs);
       const card = h("div", {
         class: "floow-leaditem",
@@ -45075,7 +45091,7 @@ At\xE9 l\xE1`;
         ]),
         touchDots(n, lead.status),
         callBtn,
-        waBtn
+        actionBtn
       ]);
       card.addEventListener("click", () => openLeadDetail(lead));
       wrap.append(card);

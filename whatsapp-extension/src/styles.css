@@ -331,6 +331,16 @@
 #floow-panel .floow-leaditem-call:hover { background: rgba(56,189,248,0.22); border-color: rgba(56,189,248,0.65); }
 #floow-panel .floow-leaditem-call[disabled] { opacity: .5; cursor: wait; }
 
+/* Botão do Instagram no card da lista (substitui o 💬 nos leads que têm @). Abre o
+   perfil em aba nova → não recarrega a página, não corta a ligação. */
+#floow-panel .floow-leaditem-ig {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; text-decoration: none;
+  background: rgba(225,48,108,0.12); border: 1px solid rgba(225,48,108,0.4); color: #f472b6;
+  transition: all .12s;
+}
+#floow-panel .floow-leaditem-ig:hover { background: rgba(225,48,108,0.22); border-color: rgba(225,48,108,0.65); color: #f9a8d4; }
+
 /* Alerta de tarefa no horário — flutuante sobre o WhatsApp Web (fora do painel) */
 #floow-alert-host {
   position: fixed; top: 16px; right: 16px; z-index: 2147483647;

@@ -636,14 +636,36 @@ function renderStageList() {
   for (const lead of list) {
     const digits = leadDigits(lead);
     const n = callsToday.get(lead.id) ?? 0;
-    // Botão de conversa (só se tem número). Clicar no card = ver detalhes.
-    const waBtn = digits
-      ? h("button", { class: "floow-leaditem-wa", title: "Abrir conversa no WhatsApp" }, ["💬"])
-      : document.createTextNode("");
-    if (digits) (waBtn as HTMLElement).addEventListener("click", (e: Event) => { e.stopPropagation(); openConversation(lead); });
 
     // Botão de LIGAR por telefone (API4COM) — mesmo fluxo do painel de detalhes.
     const callBtn = digits ? buildLeadItemCallButton(lead) : document.createTextNode("");
+
+    // Botão de AÇÃO à direita:
+    //  - Lead COM Instagram → abre o perfil numa ABA NOVA. Preferido durante o discador:
+    //    não recarrega o web.whatsapp.com, então NÃO corta a ligação em curso.
+    //  - Lead SEM Instagram → botão 💬 de abrir a conversa no WhatsApp (comportamento antigo;
+    //    esse pode recarregar a página e derrubar a call — por isso só pros sem @).
+    let actionBtn: Node = document.createTextNode("");
+    if (lead.instagram) {
+      const handle = lead.instagram.replace(/^@/, "");
+      const ig = h("a", {
+        class: "floow-leaditem-ig",
+        href: `https://instagram.com/${handle}`,
+        target: "_blank",
+        rel: "noopener",
+        title: `Abrir @${handle} no Instagram (aba nova — não corta a ligação)`,
+      }) as HTMLAnchorElement;
+      ig.innerHTML =
+        '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+        '<rect x="2" y="2" width="20" height="20" rx="5"/><circle cx="12" cy="12" r="4"/>' +
+        '<circle cx="17.5" cy="6.5" r="1.2" fill="currentColor" stroke="none"/></svg>';
+      ig.addEventListener("click", (e: Event) => e.stopPropagation()); // não abrir detalhes
+      actionBtn = ig;
+    } else if (digits) {
+      const wa = h("button", { class: "floow-leaditem-wa", title: "Abrir conversa no WhatsApp" }, ["💬"]);
+      wa.addEventListener("click", (e: Event) => { e.stopPropagation(); openConversation(lead); });
+      actionBtn = wa;
+    }
 
     // Temperatura do lead (define a cor/borda do card = ranqueamento visual).
     const t = leadTemperature(lead, nowMs);
@@ -660,7 +682,7 @@ function renderStageList() {
       ]),
       touchDots(n, lead.status),
       callBtn,
-      waBtn,
+      actionBtn,
     ]);
     card.addEventListener("click", () => openLeadDetail(lead));
     wrap.append(card);
