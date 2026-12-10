@@ -363,11 +363,12 @@ function RelatoriosInner() {
     // Pré-qualificado não conta quem já avançou pra qualificado+ (evita dobra).
     for (const id of quSet) { preSet.delete(id); for (const s of preBySdr.values()) s.delete(id); }
 
-    // Reuniões AGENDADAS = reunião com data no período (data_agendamento), IGUAL À
-    // AGENDA, atribuída a quem marcou (agendado_por, caindo pro dono). Bate com os
-    // cards de SDR (buildSdrInsights) e com a agenda.
+    // Reuniões AGENDADAS (FUNIL QUE FECHA) = reunião marcada pro período pela data da
+    // reunião (data_agendamento, ou last_no_show_em p/ os que faltaram), atribuída a
+    // quem marcou (agendado_por, caindo pro dono). Inclui no-show → bate com os cards
+    // de SDR (buildSdrInsights) e com o total de Agendamentos do Geral.
     for (const l of leads) {
-      if (!inR(l.data_agendamento)) continue;
+      if (!inR(l.data_agendamento ?? l.last_no_show_em)) continue;
       agSet.add(l.id);
       addTo(agBySdr, l.agendado_por ?? l.sdr_responsavel, l.id);
     }
@@ -981,11 +982,13 @@ function RelatoriosInner() {
                         <StatMini label="No-show" value={s.noShow} color="text-amber-300" />
                       </div>
                       <Meter label="Taxa de qualificação" pct={s.recebidos > 0 ? (s.qualificados / s.recebidos) * 100 : 0} />
+                      {/* Funil das agendadas: Realizadas + No-show + Pendentes = Agendadas */}
                       <SegBar
-                        total={s.realizadas + s.noShow}
+                        total={s.agendadas}
                         segs={[
                           { value: s.realizadas, cls: "bg-emerald-500", label: "Realizadas" },
                           { value: s.noShow, cls: "bg-amber-500", label: "No-show" },
+                          { value: Math.max(0, s.agendadas - s.realizadas - s.noShow), cls: "bg-zinc-600", label: "Pendentes" },
                         ]}
                       />
                       <Meter label="Comparecimento" pct={s.comparecimento} />

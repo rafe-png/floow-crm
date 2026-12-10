@@ -275,17 +275,18 @@ function agendadoPor(l: Lead): string | null {
  * KPIs do período. IMPORTANTE: cada atividade é contada pela DATA DO EVENTO,
  * não pela data de entrada do lead. Assim "reuniões realizadas hoje" conta uma
  * reunião feita hoje mesmo que o lead tenha entrado semana passada.
- *   - agendamentos: pela DATA DA REUNIÃO (`data_agendamento`) — IGUAL À AGENDA.
+ *   - agendamentos: pela DATA DA REUNIÃO (`data_agendamento`, ou `last_no_show_em`
+ *     p/ os que faltaram) — FUNIL QUE FECHA (inclui no-show).
  *   - realizadas/ganhos/perdidos/no-show: reuniao_realizada_em / ganho_em /
  *     perdido_em / last_no_show_em.
  * `leads` deve ser a lista COMPLETA (não pré-filtrada por período).
  */
 export function buildCoreKpis(leads: Lead[], range: ResolvedRange): CoreKpis {
   const totalLeads = leads.filter((l) => inRange(l.created_at, range)).length; // entraram no período
-  // Agendamentos = reuniões com data marcada no período (data_agendamento),
-  // batendo 100% com a Agenda. (No-show limpa data_agendamento → não entra aqui;
-  // aparece em noShow, via last_no_show_em.)
-  const agendamentos = leads.filter((l) => inRange(l.data_agendamento, range)).length;
+  // Agendamentos = TODAS as reuniões marcadas pro período pela data da reunião. O
+  // no-show limpa data_agendamento mas guarda a data em last_no_show_em — por isso
+  // o fallback, pra incluir os no-shows e o funil fechar (bate com a soma por SDR).
+  const agendamentos = leads.filter((l) => inRange(l.data_agendamento ?? l.last_no_show_em, range)).length;
   const reunioesRealizadas = leads.filter((l) => inRange(l.reuniao_realizada_em, range)).length;
   const ganhos = leads.filter((l) => inRange(l.ganho_em, range)).length;
   const perdidos = leads.filter((l) => inRange(l.perdido_em, range)).length;
@@ -405,17 +406,18 @@ export function buildPersonStats(leads: Lead[], role: "SDR" | "Closer", range: R
 // Insights de performance por SDR e por Closer (tudo pela DATA DO EVENTO)
 // ============================================================
 
-// SDR (IGUAL À AGENDA): agendou = reunião com data no período (data_agendamento),
-// atribuída a quem marcou (agendado_por). A reunião aconteceu (reuniao_realizada_em)
-// e no-show (last_no_show_em). Recebidos/qualificados ficam pelo dono (sdr_responsavel).
+// SDR (FUNIL QUE FECHA): agendou = TODAS as reuniões marcadas pro período pela DATA
+// DA REUNIÃO (data_agendamento, ou last_no_show_em p/ os que faltaram), atribuídas a
+// quem marcou (agendado_por). Realizadas e no-show são SUBCONJUNTOS de agendadas, então
+// agendadas = realizadas + no-show + pendentes. Recebidos/qualificados pelo dono (sdr_responsavel).
 export type SdrInsight = {
   name: string;
   recebidos: number;      // leads que entraram pro SDR no período (por created_at)
   qualificados: number;   // desses, quantos chegaram à etapa "Qualificado" ou além
-  agendadas: number;      // reuniões com data no período (data_agendamento) — igual à agenda
+  agendadas: number;      // TODAS as reuniões marcadas pro período (incl. no-show) — fecha o funil
   agendadasVenda: number; // dessas reuniões, quantas viraram venda (ganho_em preenchido)
-  realizadas: number;     // reuniões realizadas no período (reuniao_realizada_em)
-  noShow: number;         // no-shows no período (last_no_show_em)
+  realizadas: number;     // das agendadas, quantas aconteceram (reuniao_realizada_em)
+  noShow: number;         // das agendadas, quantas faltaram (last_no_show_em)
   comparecimento: number; // realizadas ÷ (realizadas + no-show) (%)
   qualidadeAgendamento: number; // agendadasVenda ÷ agendadas (%) — qualidade do agendamento
 };
@@ -444,18 +446,23 @@ export function buildSdrInsights(leads: Lead[], range: ResolvedRange, seedNames:
       c.recebidos++;
       if (QUALIFIED_STATUSES.has(l.status)) c.qualificados++;
     }
-    // Agendamentos (IGUAL À AGENDA) = reunião com data no período (data_agendamento),
-    // atribuída a quem marcou (agendado_por). Dessas, quantas viraram venda (ganho_em,
-    // em qualquer momento) → qualidade do agendamento. Reunião ganha mantém data_agendamento.
-    if (inRange(l.data_agendamento, range)) {
+    // FUNIL QUE FECHA: "Agendadas" = TODAS as reuniões marcadas pro período, pela
+    // DATA DA REUNIÃO. O no-show LIMPA data_agendamento, mas guarda a data original
+    // em last_no_show_em — por isso recuperamos a data de lá. Com isso Agendadas =
+    // Realizadas + No-show + Pendentes (fecha certinho). Custo: fica MAIOR que a
+    // agenda, que esconde no-show (quando dá no-show o lead some do calendário).
+    const meetingDate = l.data_agendamento ?? l.last_no_show_em;
+    if (inRange(meetingDate, range)) {
+      // Atribuição = quem marcou (agendado_por). No-show limpa agendado_por, então
+      // agendadoPor() cai pro dono (sdr_responsavel) — mesma regra de antes.
       const c = cell(agendadoPor(l));
       c.agendadas++;
-      if (l.ganho_em) c.agendadasVenda++;
+      // Desfecho da reunião (subconjuntos de Agendadas):
+      if (l.reuniao_realizada_em) c.realizadas++;
+      else if (inRange(l.last_no_show_em, range)) c.noShow++;
+      // senão: pendente (reunião marcada que ainda não aconteceu).
+      if (l.ganho_em) c.agendadasVenda++; // dessas, quantas viraram venda → qualidade
     }
-    // Realizadas: mesma atribuição de quem marcou (o lead realizado mantém agendado_por).
-    if (inRange(l.reuniao_realizada_em, range)) cell(agendadoPor(l)).realizadas++;
-    // No-show limpa agendado_por → atribui pelo dono do lead (sdr_responsavel).
-    if (inRange(l.last_no_show_em, range)) cell(l.sdr_responsavel).noShow++;
   }
   return Array.from(map.entries())
     .map(([name, v]) => ({

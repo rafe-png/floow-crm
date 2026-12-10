@@ -17,7 +17,7 @@ export type EvoRow = {
   ano: number | null;
   // Funil
   leads: number;        // conversas iniciadas (Meta)
-  agendadas: number;    // reuniões agendadas (data_agendamento — igual à agenda)
+  agendadas: number;    // reuniões agendadas pela data da reunião, incl. no-show (funil que fecha)
   realizadas: number;   // reuniões realizadas (reuniao_realizada_em)
   vendas: number;       // contratos fechados (ganho_em)
   // Taxas (%)
@@ -43,7 +43,10 @@ function collectEvents(leads: Lead[]): Events {
   const realizadas: number[] = [];
   const vendas: { ts: number; valor: number }[] = [];
   for (const l of leads) {
-    if (l.data_agendamento) agendadas.push(new Date(l.data_agendamento).getTime());
+    // Agendadas (FUNIL QUE FECHA) = reunião pela data da reunião, incl. no-show (que
+    // limpa data_agendamento mas guarda a data em last_no_show_em). Bate com os cards de SDR.
+    const meetingDate = l.data_agendamento ?? l.last_no_show_em;
+    if (meetingDate) agendadas.push(new Date(meetingDate).getTime());
     if (l.reuniao_realizada_em) realizadas.push(new Date(l.reuniao_realizada_em).getTime());
     if (l.ganho_em) vendas.push({ ts: new Date(l.ganho_em).getTime(), valor: Number(l.valor) || 0 });
   }
