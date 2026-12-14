@@ -332,6 +332,19 @@
 }
 #floow-panel .floow-period-date:focus { border-color: #f5c518; }
 
+/* Atalho "⚡ Novos hoje" (abre Entrada + Hoje em 1 clique) */
+#floow-panel .floow-novos-hoje {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 9px 12px; border-radius: 9px; cursor: pointer;
+  background: linear-gradient(145deg, rgba(245,197,24,.16), rgba(245,197,24,.07));
+  border: 1px solid rgba(245,197,24,.5); color: #f5c518; font-size: 13px; font-weight: 700; transition: all .13s;
+}
+#floow-panel .floow-novos-hoje:hover { border-color: #f5c518; background: rgba(245,197,24,.22); }
+#floow-panel .floow-novos-count {
+  flex: 0 0 auto; min-width: 22px; text-align: center; padding: 1px 8px; border-radius: 999px;
+  background: #f5c518; color: #0a0a0a; font-size: 12px; font-weight: 800;
+}
+
 /* Nav: botão de tarefas */
 #floow-panel .floow-nav-tasks { margin-top: 6px; background: rgba(167,139,250,0.12); border-color: rgba(167,139,250,0.4); color: #c4b5fd; }
 #floow-panel .floow-nav-tasks:hover { background: rgba(167,139,250,0.2); border-color: rgba(167,139,250,0.65); }

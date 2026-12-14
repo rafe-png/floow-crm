@@ -536,10 +536,11 @@ const SDR_ZONE = new Set(["qualificado", "pre_qualificado", "em_agendamento", "a
 const CLOSER_ZONE = new Set(["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"]);
 
 // Leads de UMA etapa, já com o filtro de visão certo pra quem está logado.
-function leadsForStage(status: string): Lead[] {
+function leadsForStage(status: string, per: ExtPeriod = period): Lead[] {
   // Filtro por DATA DE ENTRADA (created_at) aplicado aqui, no ponto único: vale pra
   // lista da etapa, pros contadores do funil E pra fila do discador (que lê a mesma função).
-  const inStage = leads.filter((l) => l.status === status && leadInPeriod(l, period));
+  // `per` default = período ativo; passa outro só pra contar (ex.: contador do "Novos hoje").
+  const inStage = leads.filter((l) => l.status === status && leadInPeriod(l, per));
   const me = member.name;
 
   // ADMIN: filtro por responsável. "Meu funil" (sdrFilter null) = eu · nome = aquele
@@ -622,9 +623,26 @@ function buildPeriodBar(): HTMLElement {
 function renderFunnel() {
   const back = h("button", { class: "floow-link" }, ["← Conversa atual"]);
   back.addEventListener("click", () => { view = "lead"; render(); });
+  // Atalho "Novos hoje": 1 clique → abre Entrada (qualificado) já filtrada por Hoje.
+  // Pronto pra discar quem chegou hoje. Contador é independente do período ativo.
+  const hojeSel: ExtPeriod = { kind: "preset", preset: "hoje" };
+  const novosHoje = leadsForStage("qualificado", hojeSel).length;
+  const novosBtn = h("button", { type: "button", class: "floow-novos-hoje", title: "Abrir a Entrada só com os leads que chegaram hoje" }, [
+    h("span", {}, ["⚡ Novos hoje"]),
+    h("span", { class: "floow-novos-count" }, [String(novosHoje)]),
+  ]);
+  novosBtn.addEventListener("click", () => {
+    period = hojeSel;
+    try { chrome.storage.local.set({ floow_period: JSON.stringify(hojeSel) }); } catch { /* noop */ }
+    stageFilter = "qualificado";
+    view = "stage";
+    render();
+  });
+
   const head: (Node | string)[] = [
     h("div", { class: "floow-row" }, [h("div", { class: "floow-title" }, ["Funil de vendas"]), back]),
     h("div", { class: "floow-hint", style: "margin-bottom:8px" }, ["Escolha a etapa pra ver os leads."]),
+    novosBtn,
     buildPeriodBar(),
   ];
   // Admin: filtro por responsável — ver o funil de outro SDR ou de TODOS os leads.

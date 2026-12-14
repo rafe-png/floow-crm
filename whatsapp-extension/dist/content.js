@@ -45030,8 +45030,8 @@ At\xE9 l\xE1`;
   }
   var SDR_ZONE = /* @__PURE__ */ new Set(["qualificado", "pre_qualificado", "em_agendamento", "agendando", "sem_resposta"]);
   var CLOSER_ZONE = /* @__PURE__ */ new Set(["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"]);
-  function leadsForStage(status) {
-    const inStage = leads.filter((l) => l.status === status && leadInPeriod(l, period));
+  function leadsForStage(status, per = period) {
+    const inStage = leads.filter((l) => l.status === status && leadInPeriod(l, per));
     const me = member.name;
     if (member.isAdmin) {
       if (sdrFilter === "__all__") return inStage;
@@ -45104,9 +45104,26 @@ At\xE9 l\xE1`;
       view = "lead";
       render();
     });
+    const hojeSel = { kind: "preset", preset: "hoje" };
+    const novosHoje = leadsForStage("qualificado", hojeSel).length;
+    const novosBtn = h("button", { type: "button", class: "floow-novos-hoje", title: "Abrir a Entrada s\xF3 com os leads que chegaram hoje" }, [
+      h("span", {}, ["\u26A1 Novos hoje"]),
+      h("span", { class: "floow-novos-count" }, [String(novosHoje)])
+    ]);
+    novosBtn.addEventListener("click", () => {
+      period = hojeSel;
+      try {
+        chrome.storage.local.set({ floow_period: JSON.stringify(hojeSel) });
+      } catch {
+      }
+      stageFilter = "qualificado";
+      view = "stage";
+      render();
+    });
     const head2 = [
       h("div", { class: "floow-row" }, [h("div", { class: "floow-title" }, ["Funil de vendas"]), back]),
       h("div", { class: "floow-hint", style: "margin-bottom:8px" }, ["Escolha a etapa pra ver os leads."]),
+      novosBtn,
       buildPeriodBar()
     ];
     if (member.isAdmin) {
