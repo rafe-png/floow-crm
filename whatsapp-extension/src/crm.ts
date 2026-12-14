@@ -116,6 +116,74 @@ export function leadTemperature(lead: { created_at?: string | null }, nowMs: num
 // — se a coluna ainda não existe, ela só não vem (degrada), em vez de derrubar tudo.
 export const LEAD_COLUMNS = "*";
 
+// ---------------------------------------------------------------------------
+// FILTRO DE PERÍODO (espelho enxuto do PeriodPicker do CRM, lib/reports.ts).
+// Filtra os leads pela DATA DE ENTRADA no funil (created_at). Usado no funil e na
+// lista por etapa da extensão — e, por tabela, na fila do DISCADOR (que lê a mesma
+// leadsForStage). Datas custom no formato "YYYY-MM-DD", inclusivas.
+// ---------------------------------------------------------------------------
+export type PeriodPreset = "hoje" | "ontem" | "7d" | "14d" | "30d" | "tudo";
+export type ExtPeriod =
+  | { kind: "preset"; preset: PeriodPreset }
+  | { kind: "custom"; start: string; end: string };
+
+export const PERIOD_PRESETS: PeriodPreset[] = ["tudo", "hoje", "ontem", "7d", "14d", "30d"];
+export const PERIOD_PRESET_LABELS: Record<PeriodPreset, string> = {
+  hoje: "Hoje",
+  ontem: "Ontem",
+  "7d": "7 dias",
+  "14d": "14 dias",
+  "30d": "30 dias",
+  tudo: "Tudo",
+};
+// Padrão = Tudo: preserva o comportamento atual (ver todos os leads da etapa);
+// a pessoa estreita o período quando quiser.
+export const DEFAULT_PERIOD: ExtPeriod = { kind: "preset", preset: "tudo" };
+
+function startOfDay(d: Date) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
+function endOfDay(d: Date) { const x = new Date(d); x.setHours(23, 59, 59, 999); return x; }
+function daysAgo(n: number) { const x = new Date(); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - n); return x; }
+
+// start null = desde sempre (Tudo). end sempre definido.
+export function resolvePeriodRange(sel: ExtPeriod): { start: Date | null; end: Date } {
+  const now = new Date();
+  if (sel.kind === "custom") {
+    return { start: startOfDay(new Date(`${sel.start}T00:00:00`)), end: endOfDay(new Date(`${sel.end}T00:00:00`)) };
+  }
+  switch (sel.preset) {
+    case "hoje":  return { start: startOfDay(now), end: now };
+    case "ontem": { const y = daysAgo(1); return { start: y, end: endOfDay(y) }; }
+    case "7d":    return { start: daysAgo(6), end: now };
+    case "14d":   return { start: daysAgo(13), end: now };
+    case "30d":   return { start: daysAgo(29), end: now };
+    case "tudo":  return { start: null, end: now };
+  }
+}
+
+// true se o lead entrou no funil dentro do período. Sem created_at: só passa em "Tudo".
+export function leadInPeriod(lead: { created_at?: string | null }, sel: ExtPeriod): boolean {
+  const { start, end } = resolvePeriodRange(sel);
+  if (!start) return true; // Tudo
+  if (!lead.created_at) return false;
+  const t = new Date(lead.created_at).getTime();
+  return t >= start.getTime() && t <= end.getTime();
+}
+
+export function periodLabel(sel: ExtPeriod): string {
+  if (sel.kind === "custom") {
+    const f = (s: string) => { const [y, m, d] = s.split("-"); return `${d}/${m}`; };
+    return `${f(sel.start)} – ${f(sel.end)}`;
+  }
+  return PERIOD_PRESET_LABELS[sel.preset];
+}
+
+// "YYYY-MM-DD" de hoje (pros inputs type=date).
+export function todayIso(): string {
+  const d = new Date();
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 export const STATUS_LABELS: Record<LeadStatus, string> = {
   qualificado: "Entrada",
   pre_qualificado: "Pré qualificado",

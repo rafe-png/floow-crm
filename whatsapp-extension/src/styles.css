@@ -308,6 +308,30 @@
 }
 #floow-panel .floow-sdrsel:focus { border-color: #f5c518; }
 
+/* Barra de PERÍODO (filtro por data de entrada — funil, lista e discador) */
+#floow-panel .floow-periodbar {
+  margin-top: 8px; padding: 9px 10px; border-radius: 9px;
+  background: #121218; border: 1px solid #26262d;
+}
+#floow-panel .floow-period-head { font-size: 11px; color: #9aa4b2; margin-bottom: 7px; }
+#floow-panel .floow-period-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+#floow-panel .floow-period-chip {
+  flex: 0 0 auto; padding: 4px 9px; border-radius: 999px; cursor: pointer;
+  background: #16161a; border: 1px solid #2a2a33; color: #a8a8b0;
+  font-size: 11px; font-weight: 600; transition: all .12s;
+}
+#floow-panel .floow-period-chip:hover { border-color: #3f3f4a; color: #e7e9ee; }
+#floow-panel .floow-period-chip.active {
+  background: rgba(245,197,24,.16); border-color: rgba(245,197,24,.55); color: #f5c518;
+}
+#floow-panel .floow-period-custom { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+#floow-panel .floow-period-lbl { font-size: 11px; color: #71717a; flex: 0 0 auto; }
+#floow-panel .floow-period-date {
+  flex: 1 1 auto; min-width: 0; box-sizing: border-box; padding: 4px 7px; border-radius: 7px;
+  background: #16161a; border: 1px solid #2a2a33; color: #e7e9ee; font-size: 11px; outline: none; color-scheme: dark;
+}
+#floow-panel .floow-period-date:focus { border-color: #f5c518; }
+
 /* Nav: botão de tarefas */
 #floow-panel .floow-nav-tasks { margin-top: 6px; background: rgba(167,139,250,0.12); border-color: rgba(167,139,250,0.4); color: #c4b5fd; }
 #floow-panel .floow-nav-tasks:hover { background: rgba(167,139,250,0.2); border-color: rgba(167,139,250,0.65); }

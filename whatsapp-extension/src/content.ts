@@ -11,6 +11,15 @@ import {
   STATUS_ORDER,
   STATUS_DOT,
   leadTemperature,
+  type ExtPeriod,
+  type PeriodPreset,
+  PERIOD_PRESETS,
+  PERIOD_PRESET_LABELS,
+  DEFAULT_PERIOD,
+  leadInPeriod,
+  periodLabel,
+  resolvePeriodRange,
+  todayIso,
   FONTE_LABELS,
   FONTE_OPTIONS,
   origemLabel,
@@ -70,6 +79,7 @@ let lastKey = "";
 // Navegação do "funil de vendas" dentro da extensão.
 let view: "lead" | "funnel" | "stage" | "tasks" = "lead";
 let sdrFilter: string | null = null; // admin: filtra o funil por responsável (null=meu · "__all__"=todos · nome=SDR)
+let period: ExtPeriod = DEFAULT_PERIOD; // filtro por DATA DE ENTRADA (created_at), vale pro funil, a lista e o discador
 let taskTipoFilter: string | null = null; // filtro por tipo na agenda de tarefas
 let taskDateFilter: "todas" | "atrasadas" | "hoje" = "todas"; // filtro por data da tarefa
 let stageFilter: LeadStatus | null = null;   // etapa cuja lista está aberta
@@ -527,7 +537,9 @@ const CLOSER_ZONE = new Set(["reuniao_agendada", "no_show", "follow_up", "cartei
 
 // Leads de UMA etapa, já com o filtro de visão certo pra quem está logado.
 function leadsForStage(status: string): Lead[] {
-  const inStage = leads.filter((l) => l.status === status);
+  // Filtro por DATA DE ENTRADA (created_at) aplicado aqui, no ponto único: vale pra
+  // lista da etapa, pros contadores do funil E pra fila do discador (que lê a mesma função).
+  const inStage = leads.filter((l) => l.status === status && leadInPeriod(l, period));
   const me = member.name;
 
   // ADMIN: filtro por responsável. "Meu funil" (sdrFilter null) = eu · nome = aquele
@@ -554,6 +566,58 @@ function leadsForStage(status: string): Lead[] {
   return inStage.filter((l) => l.sdr_responsavel === me);
 }
 
+// Troca o período e re-renderiza (persiste pra próxima abertura).
+function setPeriod(p: ExtPeriod) {
+  period = p;
+  try { chrome.storage.local.set({ floow_period: JSON.stringify(p) }); } catch { /* noop */ }
+  render();
+}
+
+// Barra de PERÍODO (filtra por data de entrada no funil = created_at). Igual ao CRM:
+// presets + intervalo personalizado De–Até. Vale pra TODOS os usuários (não só admin).
+// Como o funil, a lista e o discador leem leadsForStage(), o filtro vale pros três.
+function buildPeriodBar(): HTMLElement {
+  const wrap = h("div", { class: "floow-periodbar" });
+
+  wrap.append(h("div", { class: "floow-period-head" }, [
+    h("span", {}, ["📅 Entraram em: "]),
+    h("strong", { style: "color:#f5c518" }, [periodLabel(period)]),
+  ]));
+
+  const chips = h("div", { class: "floow-period-chips" });
+  for (const p of PERIOD_PRESETS) {
+    const active = period.kind === "preset" && period.preset === p;
+    const chip = h("button", { type: "button", class: "floow-period-chip" + (active ? " active" : "") }, [PERIOD_PRESET_LABELS[p as PeriodPreset]]);
+    chip.addEventListener("click", () => setPeriod({ kind: "preset", preset: p as PeriodPreset }));
+    chips.append(chip);
+  }
+  wrap.append(chips);
+
+  // Intervalo personalizado. Quando é preset, os campos vêm pré-preenchidos com o
+  // intervalo resolvido (facilita "ajustar a partir daqui"); "Tudo" deixa o "De" vazio.
+  const range = resolvePeriodRange(period);
+  const isoOf = (d: Date | null) => { if (!d) return ""; const p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+  const startVal = period.kind === "custom" ? period.start : isoOf(range.start);
+  const endVal = period.kind === "custom" ? period.end : isoOf(range.end);
+  const deInput = h("input", { type: "date", class: "floow-period-date", value: startVal, max: todayIso() }) as HTMLInputElement;
+  const ateInput = h("input", { type: "date", class: "floow-period-date", value: endVal, max: todayIso() }) as HTMLInputElement;
+  const applyCustom = () => {
+    let s = deInput.value, e = ateInput.value;
+    if (!s && !e) return;
+    if (!s) s = e; if (!e) e = s;              // só uma preenchida → mesmo dia
+    if (s > e) { const t = s; s = e; e = t; }  // inverteu a ordem → corrige
+    setPeriod({ kind: "custom", start: s, end: e });
+  };
+  deInput.addEventListener("change", applyCustom);
+  ateInput.addEventListener("change", applyCustom);
+  wrap.append(h("div", { class: "floow-period-custom" }, [
+    h("span", { class: "floow-period-lbl" }, ["De"]), deInput,
+    h("span", { class: "floow-period-lbl" }, ["até"]), ateInput,
+  ]));
+
+  return wrap;
+}
+
 // Etapas do funil, com contador de leads em cada uma.
 function renderFunnel() {
   const back = h("button", { class: "floow-link" }, ["← Conversa atual"]);
@@ -561,6 +625,7 @@ function renderFunnel() {
   const head: (Node | string)[] = [
     h("div", { class: "floow-row" }, [h("div", { class: "floow-title" }, ["Funil de vendas"]), back]),
     h("div", { class: "floow-hint", style: "margin-bottom:8px" }, ["Escolha a etapa pra ver os leads."]),
+    buildPeriodBar(),
   ];
   // Admin: filtro por responsável — ver o funil de outro SDR ou de TODOS os leads.
   if (member.isAdmin) {
@@ -625,6 +690,8 @@ function renderStageList() {
       ]),
       headerRight,
     ]),
+    // Filtro por data de entrada — o discador desta etapa só liga pros leads do período.
+    buildPeriodBar(),
   ]));
 
   if (list.length === 0) {
@@ -2187,7 +2254,8 @@ async function dialStart(stage: LeadStatus): Promise<void> {
       .sort((a, b) => star(b) - star(a) || callsOf(a) - callsOf(b) || heat(b) - heat(a));
     const requeuedToday = queue.filter((l) => callsOf(l) > 0).length;
     if (!queue.length) {
-      flash(`Nada pra discar aqui — ${stageAll.length} na etapa (${answeredSkipped} já atenderam hoje, ${noPhone.length} sem telefone).`);
+      const perTxt = period.kind === "preset" && period.preset === "tudo" ? "" : ` · período: ${periodLabel(period)}`;
+      flash(`Nada pra discar aqui — ${stageAll.length} na etapa (${answeredSkipped} já atenderam hoje, ${noPhone.length} sem telefone)${perTxt}.`);
       return;
     }
 
@@ -2218,7 +2286,8 @@ async function dialStart(stage: LeadStatus): Promise<void> {
     if (requeuedToday) infoParts.push(`${requeuedToday} já ligados s/ atender (no fim)`);
     if (noPhone.length) infoParts.push(`${noPhone.length} sem telefone (fora)`);
     const infoTxt = infoParts.length ? ` · ${infoParts.join(" · ")}` : "";
-    flash(`Discando ${queue.length} de ${stageAll.length} de "${STATUS_LABELS[stage]}"${infoTxt}.`);
+    const perTxt = period.kind === "preset" && period.preset === "tudo" ? "" : ` · período: ${periodLabel(period)}`;
+    flash(`Discando ${queue.length} de ${stageAll.length} de "${STATUS_LABELS[stage]}"${perTxt}${infoTxt}.`);
     dialNext();
   } finally {
     dialerStarting = false;
@@ -3394,9 +3463,10 @@ async function afterAuth() {
   // Se abriu uma conversa a partir do funil, guarda a etapa pra "voltar ao funil".
   // Restaura TAMBÉM o filtro de responsável do admin (sobrevive ao reload da página).
   try {
-    const nav = await chrome.storage.local.get(["floow_nav_stage", "floow_sdr_filter"]);
+    const nav = await chrome.storage.local.get(["floow_nav_stage", "floow_sdr_filter", "floow_period"]);
     returnStage = (nav?.floow_nav_stage as LeadStatus) ?? null;
     sdrFilter = (nav?.floow_sdr_filter as string) || null;
+    if (nav?.floow_period) { try { period = JSON.parse(nav.floow_period as string) as ExtPeriod; } catch { period = DEFAULT_PERIOD; } }
   } catch { returnStage = null; }
 
   render();

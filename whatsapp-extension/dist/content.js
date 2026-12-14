@@ -43940,6 +43940,76 @@ ${suffix}`;
     return { label: "\u26AA Frio", color: "#a1a1aa", days };
   }
   var LEAD_COLUMNS = "*";
+  var PERIOD_PRESETS = ["tudo", "hoje", "ontem", "7d", "14d", "30d"];
+  var PERIOD_PRESET_LABELS = {
+    hoje: "Hoje",
+    ontem: "Ontem",
+    "7d": "7 dias",
+    "14d": "14 dias",
+    "30d": "30 dias",
+    tudo: "Tudo"
+  };
+  var DEFAULT_PERIOD = { kind: "preset", preset: "tudo" };
+  function startOfDay(d) {
+    const x = new Date(d);
+    x.setHours(0, 0, 0, 0);
+    return x;
+  }
+  function endOfDay(d) {
+    const x = new Date(d);
+    x.setHours(23, 59, 59, 999);
+    return x;
+  }
+  function daysAgo(n) {
+    const x = /* @__PURE__ */ new Date();
+    x.setHours(0, 0, 0, 0);
+    x.setDate(x.getDate() - n);
+    return x;
+  }
+  function resolvePeriodRange(sel) {
+    const now = /* @__PURE__ */ new Date();
+    if (sel.kind === "custom") {
+      return { start: startOfDay(/* @__PURE__ */ new Date(`${sel.start}T00:00:00`)), end: endOfDay(/* @__PURE__ */ new Date(`${sel.end}T00:00:00`)) };
+    }
+    switch (sel.preset) {
+      case "hoje":
+        return { start: startOfDay(now), end: now };
+      case "ontem": {
+        const y = daysAgo(1);
+        return { start: y, end: endOfDay(y) };
+      }
+      case "7d":
+        return { start: daysAgo(6), end: now };
+      case "14d":
+        return { start: daysAgo(13), end: now };
+      case "30d":
+        return { start: daysAgo(29), end: now };
+      case "tudo":
+        return { start: null, end: now };
+    }
+  }
+  function leadInPeriod(lead, sel) {
+    const { start, end } = resolvePeriodRange(sel);
+    if (!start) return true;
+    if (!lead.created_at) return false;
+    const t = new Date(lead.created_at).getTime();
+    return t >= start.getTime() && t <= end.getTime();
+  }
+  function periodLabel(sel) {
+    if (sel.kind === "custom") {
+      const f = (s) => {
+        const [y, m, d] = s.split("-");
+        return `${d}/${m}`;
+      };
+      return `${f(sel.start)} \u2013 ${f(sel.end)}`;
+    }
+    return PERIOD_PRESET_LABELS[sel.preset];
+  }
+  function todayIso() {
+    const d = /* @__PURE__ */ new Date();
+    const p = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+  }
   var STATUS_LABELS = {
     qualificado: "Entrada",
     pre_qualificado: "Pr\xE9 qualificado",
@@ -44574,6 +44644,7 @@ At\xE9 l\xE1`;
   var lastKey = "";
   var view = "lead";
   var sdrFilter = null;
+  var period = DEFAULT_PERIOD;
   var taskTipoFilter = null;
   var taskDateFilter = "todas";
   var stageFilter = null;
@@ -44960,7 +45031,7 @@ At\xE9 l\xE1`;
   var SDR_ZONE = /* @__PURE__ */ new Set(["qualificado", "pre_qualificado", "em_agendamento", "agendando", "sem_resposta"]);
   var CLOSER_ZONE = /* @__PURE__ */ new Set(["reuniao_agendada", "no_show", "follow_up", "carteira", "negocio_ganho", "negocio_perdido"]);
   function leadsForStage(status) {
-    const inStage = leads.filter((l) => l.status === status);
+    const inStage = leads.filter((l) => l.status === status && leadInPeriod(l, period));
     const me = member.name;
     if (member.isAdmin) {
       if (sdrFilter === "__all__") return inStage;
@@ -44973,6 +45044,60 @@ At\xE9 l\xE1`;
     if (CLOSER_ZONE.has(status)) return inStage.filter((l) => l.closer_responsavel === me);
     return inStage.filter((l) => l.sdr_responsavel === me);
   }
+  function setPeriod(p) {
+    period = p;
+    try {
+      chrome.storage.local.set({ floow_period: JSON.stringify(p) });
+    } catch {
+    }
+    render();
+  }
+  function buildPeriodBar() {
+    const wrap = h("div", { class: "floow-periodbar" });
+    wrap.append(h("div", { class: "floow-period-head" }, [
+      h("span", {}, ["\u{1F4C5} Entraram em: "]),
+      h("strong", { style: "color:#f5c518" }, [periodLabel(period)])
+    ]));
+    const chips = h("div", { class: "floow-period-chips" });
+    for (const p of PERIOD_PRESETS) {
+      const active = period.kind === "preset" && period.preset === p;
+      const chip = h("button", { type: "button", class: "floow-period-chip" + (active ? " active" : "") }, [PERIOD_PRESET_LABELS[p]]);
+      chip.addEventListener("click", () => setPeriod({ kind: "preset", preset: p }));
+      chips.append(chip);
+    }
+    wrap.append(chips);
+    const range = resolvePeriodRange(period);
+    const isoOf = (d) => {
+      if (!d) return "";
+      const p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+    };
+    const startVal = period.kind === "custom" ? period.start : isoOf(range.start);
+    const endVal = period.kind === "custom" ? period.end : isoOf(range.end);
+    const deInput = h("input", { type: "date", class: "floow-period-date", value: startVal, max: todayIso() });
+    const ateInput = h("input", { type: "date", class: "floow-period-date", value: endVal, max: todayIso() });
+    const applyCustom = () => {
+      let s = deInput.value, e = ateInput.value;
+      if (!s && !e) return;
+      if (!s) s = e;
+      if (!e) e = s;
+      if (s > e) {
+        const t = s;
+        s = e;
+        e = t;
+      }
+      setPeriod({ kind: "custom", start: s, end: e });
+    };
+    deInput.addEventListener("change", applyCustom);
+    ateInput.addEventListener("change", applyCustom);
+    wrap.append(h("div", { class: "floow-period-custom" }, [
+      h("span", { class: "floow-period-lbl" }, ["De"]),
+      deInput,
+      h("span", { class: "floow-period-lbl" }, ["at\xE9"]),
+      ateInput
+    ]));
+    return wrap;
+  }
   function renderFunnel() {
     const back = h("button", { class: "floow-link" }, ["\u2190 Conversa atual"]);
     back.addEventListener("click", () => {
@@ -44981,7 +45106,8 @@ At\xE9 l\xE1`;
     });
     const head2 = [
       h("div", { class: "floow-row" }, [h("div", { class: "floow-title" }, ["Funil de vendas"]), back]),
-      h("div", { class: "floow-hint", style: "margin-bottom:8px" }, ["Escolha a etapa pra ver os leads."])
+      h("div", { class: "floow-hint", style: "margin-bottom:8px" }, ["Escolha a etapa pra ver os leads."]),
+      buildPeriodBar()
     ];
     if (member.isAdmin) {
       const sel = h("select", { class: "floow-sdrsel", style: "width:100%;margin-bottom:8px" });
@@ -45045,7 +45171,9 @@ At\xE9 l\xE1`;
           ` ${STATUS_LABELS[s]} (${list.length})`
         ]),
         headerRight
-      ])
+      ]),
+      // Filtro por data de entrada — o discador desta etapa só liga pros leads do período.
+      buildPeriodBar()
     ]));
     if (list.length === 0) {
       body.append(h("div", { class: "floow-section" }, [h("div", { class: "floow-hint" }, ["Nenhum lead nesta etapa."])]));
@@ -46589,7 +46717,8 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
       const queue = stageAll.filter((l) => leadDigits(l) && !answeredToday.has(l.id)).sort((a, b) => star(b) - star(a) || callsOf(a) - callsOf(b) || heat(b) - heat(a));
       const requeuedToday = queue.filter((l) => callsOf(l) > 0).length;
       if (!queue.length) {
-        flash(`Nada pra discar aqui \u2014 ${stageAll.length} na etapa (${answeredSkipped} j\xE1 atenderam hoje, ${noPhone.length} sem telefone).`);
+        const perTxt2 = period.kind === "preset" && period.preset === "tudo" ? "" : ` \xB7 per\xEDodo: ${periodLabel(period)}`;
+        flash(`Nada pra discar aqui \u2014 ${stageAll.length} na etapa (${answeredSkipped} j\xE1 atenderam hoje, ${noPhone.length} sem telefone)${perTxt2}.`);
         return;
       }
       flash("Conectando o telefone\u2026");
@@ -46627,7 +46756,8 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
       if (requeuedToday) infoParts.push(`${requeuedToday} j\xE1 ligados s/ atender (no fim)`);
       if (noPhone.length) infoParts.push(`${noPhone.length} sem telefone (fora)`);
       const infoTxt = infoParts.length ? ` \xB7 ${infoParts.join(" \xB7 ")}` : "";
-      flash(`Discando ${queue.length} de ${stageAll.length} de "${STATUS_LABELS[stage]}"${infoTxt}.`);
+      const perTxt = period.kind === "preset" && period.preset === "tudo" ? "" : ` \xB7 per\xEDodo: ${periodLabel(period)}`;
+      flash(`Discando ${queue.length} de ${stageAll.length} de "${STATUS_LABELS[stage]}"${perTxt}${infoTxt}.`);
       dialNext();
     } finally {
       dialerStarting = false;
@@ -47865,9 +47995,16 @@ debug: tel=${readActiveChatPhone() ?? "\u2014"} \xB7 nome=${readActiveChatTitle(
     startTaskNotifier();
     matchFromChat();
     try {
-      const nav = await chrome.storage.local.get(["floow_nav_stage", "floow_sdr_filter"]);
+      const nav = await chrome.storage.local.get(["floow_nav_stage", "floow_sdr_filter", "floow_period"]);
       returnStage = nav?.floow_nav_stage ?? null;
       sdrFilter = nav?.floow_sdr_filter || null;
+      if (nav?.floow_period) {
+        try {
+          period = JSON.parse(nav.floow_period);
+        } catch {
+          period = DEFAULT_PERIOD;
+        }
+      }
     } catch {
       returnStage = null;
     }
