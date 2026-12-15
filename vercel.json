@@ -7,6 +7,14 @@
     {
       "path": "/api/meta/sync",
       "schedule": "0 6 * * *"
+    },
+    {
+      "path": "/api/cron/report?mode=hoje",
+      "schedule": "0 0 * * 2-6"
+    },
+    {
+      "path": "/api/cron/report?mode=semana",
+      "schedule": "10 0 * * 6"
     }
   ]
 }
