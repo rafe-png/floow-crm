@@ -12,6 +12,7 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { Column } from "./Column";
+import { EntradaColumn } from "./EntradaColumn";
 import { LeadCard } from "./LeadCard";
 import { canMoveTo, STATUS_ORDER, type Lead, type LeadStatus, type Owner } from "@/lib/types";
 
@@ -48,6 +49,19 @@ export function Board({ leads, onMove, onCardClick, onCreate, viewerRole, isAdmi
       desqualificado: [],
     };
     for (const l of leads) map[l.status].push(l);
+    // Estrela de prioridade (manual) SEMPRE no topo de qualquer coluna.
+    const star = (l: Lead) => (l.prioridade ? 1 : 0);
+    // Entrada e Reaquecimento: dentro do mesmo nível de estrela, ordena por
+    // TEMPERATURA (mais quente no topo) — última resposta do lead (ou entrada).
+    const heat = (l: Lead) => new Date(l.last_inbound_at || l.created_at).getTime();
+    for (const status of Object.keys(map) as LeadStatus[]) {
+      if (status === "qualificado" || status === "sem_resposta") {
+        map[status].sort((a, b) => star(b) - star(a) || heat(b) - heat(a));
+      } else {
+        // Sort estável: só reordena por estrela, preserva a ordem original no resto.
+        map[status].sort((a, b) => star(b) - star(a));
+      }
+    }
     return map;
   }, [leads]);
 
@@ -75,16 +89,26 @@ export function Board({ leads, onMove, onCardClick, onCreate, viewerRole, isAdmi
   return (
     <DndContext sensors={sensors} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
       <div className="kanban-scroll flex h-full gap-3 overflow-x-auto overflow-y-hidden px-4 pb-4 pt-3">
-        {STATUS_ORDER.map((status) => (
-          <Column
-            key={status}
-            status={status}
-            leads={byStatus[status]}
-            onCardClick={onCardClick}
-            onCreate={onCreate}
-            locked={!canMoveTo(status, { role: viewerRole, isAdmin })}
-          />
-        ))}
+        {STATUS_ORDER.map((status) =>
+          status === "qualificado" ? (
+            <EntradaColumn
+              key={status}
+              leads={byStatus.qualificado}
+              onCardClick={onCardClick}
+              onCreate={onCreate}
+              locked={!canMoveTo(status, { role: viewerRole, isAdmin })}
+            />
+          ) : (
+            <Column
+              key={status}
+              status={status}
+              leads={byStatus[status]}
+              onCardClick={onCardClick}
+              onCreate={onCreate}
+              locked={!canMoveTo(status, { role: viewerRole, isAdmin })}
+            />
+          ),
+        )}
       </div>
 
       <DragOverlay>

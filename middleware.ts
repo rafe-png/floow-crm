@@ -4,7 +4,9 @@ import { createServerClient } from "@supabase/ssr";
 // /api/ext/* autentica por bearer token (extensão do WhatsApp), não por cookie.
 // /api/meta/sync autentica por CRON_SECRET (cron) ou sessão de admin (checada
 // dentro da rota) — fica fora do redirect de login.
-const PUBLIC_PATHS = ["/login", "/api/auth", "/api/webhooks", "/api/cron", "/api/ext", "/api/meta"];
+// /api/recordings/delete autentica por bearer (extensão) OU cookie (CRM) e valida
+// admin DENTRO da rota — por isso fica fora do redirect de login (igual /api/ext).
+const PUBLIC_PATHS = ["/login", "/api/auth", "/api/webhooks", "/api/cron", "/api/ext", "/api/meta", "/api/recordings", "/api/track", "/api/conversas/ingest", "/api/calls"];
 
 export async function middleware(request: NextRequest) {
   // Domínio oficial: redireciona o endereço antigo (.vercel.app) pro domínio
@@ -56,6 +58,45 @@ export async function middleware(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/";
     return NextResponse.redirect(url);
+  }
+
+  // Páginas EXCLUSIVAS do admin — bloqueio real por URL (não basta esconder do menu).
+  // O não-admin (SDR/Closer) só acessa: /kanban, /agenda, /tarefas, /playbooks,
+  // /materiais, /backlog (+ /configuracoes pra sair). Todo o resto — Dashboard (KPIs
+  // e faturamento), Indicadores, Conversas, Financeiro, Campanhas, Relatórios,
+  // Automações — é só do admin.
+  const ADMIN_EMAIL = "rafe@floowdigital.com";
+  // Exclusivo do admin (dados financeiros/estratégicos).
+  const ADMIN_ONLY = ["/financeiro", "/campanhas", "/automacoes", "/indicadores", "/conversas"];
+  // Admin + SDR: Relatórios. O SDR só enxerga a aba de performance de SDR e a
+  // própria página esconde os números financeiros (faturamento/CAC/ROAS/ticket).
+  const SDR_OK = ["/relatorios"];
+  const adminArea = ADMIN_ONLY.some((p) => path === p || path.startsWith(p + "/"));
+  const reportArea = SDR_OK.some((p) => path === p || path.startsWith(p + "/"));
+  const isDashboard = path === "/"; // raiz = Dashboard (números gerais) → só admin
+  if (user && (adminArea || reportArea || isDashboard)) {
+    let isAdmin = (user.email || "").toLowerCase() === ADMIN_EMAIL;
+    let role: string | null = null;
+    if (!isAdmin) {
+      // admin também pode vir da coluna is_admin (não só do email fixo); role define
+      // quem é SDR (pra liberar Relatórios).
+      const { data: m } = await supabase
+        .from("team_members")
+        .select("is_admin, role")
+        .eq("email", user.email)
+        .eq("active", true)
+        .maybeSingle();
+      isAdmin = !!m?.is_admin;
+      role = (m?.role as string | null) ?? null;
+    }
+    // Relatórios libera pra SDR; o restante é só do admin.
+    const allowed = isAdmin || (reportArea && role === "SDR");
+    if (!allowed) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/kanban";
+      url.search = "";
+      return NextResponse.redirect(url);
+    }
   }
 
   return response;

@@ -71,6 +71,7 @@ export function useTasksImpl() {
         assignee: input.assignee ?? null,
         notify: input.notify ?? true,
         tipo: input.tipo ?? "outro",
+        recorrente: input.recorrente ?? false,
         created_by: createdBy ?? null,
       })
       .select()
@@ -114,6 +115,37 @@ export function useTasksImpl() {
     }
   }, []);
 
+  // Conclui uma tarefa. Se `recriar` (tarefa recorrente e não encerrada), cria a
+  // mesma tarefa pro DIA SEGUINTE no mesmo horário — mantém o follow-up vivo.
+  // Conclui uma tarefa recorrente. `choice`:
+  //  - "amanha": recria amanhã no mesmo horário
+  //  - "encerrar" | false: não recria
+  //  - { hojeIso }: recria HOJE (ou na data/hora escolhida) no horário dado
+  const completeTask = useCallback(async (
+    task: Task,
+    choice: boolean | "amanha" | "encerrar" | { hojeIso: string },
+  ) => {
+    await toggleDone(task.id, true);
+
+    let dueIso: string | null = null;
+    if (choice === true || choice === "amanha") {
+      const base = task.due_at ? new Date(task.due_at) : new Date();
+      const next = new Date();
+      next.setDate(next.getDate() + 1);
+      next.setHours(base.getHours(), base.getMinutes(), 0, 0);
+      dueIso = next.toISOString();
+    } else if (typeof choice === "object" && choice.hojeIso) {
+      dueIso = choice.hojeIso;
+    }
+    if (!dueIso) return; // encerrar / false
+
+    await createTask({
+      lead_id: task.lead_id, titulo: task.titulo, descricao: task.descricao,
+      due_at: dueIso, assignee: task.assignee, notify: task.notify,
+      tipo: task.tipo, recorrente: true,
+    }, task.created_by);
+  }, [toggleDone, createTask]);
+
   const deleteTask = useCallback(async (id: string) => {
     let snapshot: Task[] = [];
     setTasks((prev) => {
@@ -128,7 +160,7 @@ export function useTasksImpl() {
     }
   }, []);
 
-  return { tasks, loading, createTask, updateTask, toggleDone, deleteTask };
+  return { tasks, loading, createTask, updateTask, toggleDone, completeTask, deleteTask };
 }
 
 function sortTasks(arr: Task[]): Task[] {

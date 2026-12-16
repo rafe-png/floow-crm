@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -10,8 +10,12 @@ import { DayView } from "@/components/agenda/DayView";
 import { MonthView } from "@/components/agenda/MonthView";
 import { WeekView } from "@/components/agenda/WeekView";
 import { LostReasonDialog } from "@/components/lead/LostReasonDialog";
+import { PropostaModal } from "@/components/proposta/PropostaModal";
+import { CreativeCodeDialog } from "@/components/lead/CreativeCodeDialog";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
+import { codeToLeadFields } from "@/lib/hooks/useAdCodes";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
+import { useTeamContext } from "@/lib/contexts/TeamContext";
 import { STAGE_TASK_TIPO, type Lead, type MotivoPerda, type TaskTipo } from "@/lib/types";
 
 type ViewMode = "dia" | "semana" | "mes";
@@ -24,17 +28,50 @@ const VIEW_LABELS: Record<ViewMode, string> = {
 
 export default function AgendaPage() {
   const { leads, updateLead, deleteLead } = useLeadsContext();
+  const { isAdmin } = useTeamContext();
+  const [filterSdr, setFilterSdr] = useState<string | null>(null); // só admin
+  const [filterCloser, setFilterCloser] = useState<string | null>(null); // só admin
   const [view, setView] = useState<ViewMode>("semana");
   const [cursor, setCursor] = useState(new Date());
   const [selected, setSelected] = useState<Lead | null>(null);
   const [pendingTask, setPendingTask] = useState<{ lead: Lead; tipo: TaskTipo } | null>(null);
+  // Follow-up: popup obrigatório "Enviar proposta" antes da tarefa (igual ao funil).
+  const [pendingProposta, setPendingProposta] = useState<Lead | null>(null);
   const [pendingLost, setPendingLost] = useState<{
     id: string;
     name: string;
     extraPatch: Partial<Lead>;
   } | null>(null);
+  const [pendingWin, setPendingWin] = useState<{
+    id: string;
+    name: string;
+    extraPatch: Partial<Lead>;
+    valor: number | null;
+  } | null>(null);
 
   const selectedLead = selected ? leads.find((l) => l.id === selected.id) ?? null : null;
+
+  // Filtro por SDR que agendou (agendado_por) — só admin. Lista quem de fato agendou.
+  const agendadores = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of leads) if (l.data_agendamento && l.agendado_por) set.add(l.agendado_por);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [leads]);
+  // Filtro por Closer responsável da reunião (closer_responsavel) — só admin.
+  const closers = useMemo(() => {
+    const set = new Set<string>();
+    for (const l of leads) if (l.data_agendamento && l.closer_responsavel) set.add(l.closer_responsavel);
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [leads]);
+  const visibleLeads = useMemo(() => {
+    if (!isAdmin) return leads;
+    if (!filterSdr && !filterCloser) return leads;
+    return leads.filter(
+      (l) =>
+        (!filterSdr || l.agendado_por === filterSdr) &&
+        (!filterCloser || l.closer_responsavel === filterCloser),
+    );
+  }, [leads, isAdmin, filterSdr, filterCloser]);
 
   async function handleUpdate(id: string, patch: Partial<Lead>) {
     const lead = leads.find((l) => l.id === id);
@@ -49,11 +86,22 @@ export default function AgendaPage() {
       });
       return;
     }
+    // Ganho: valor da venda é OBRIGATÓRIO — abre o popup antes de fechar.
+    if (patch.status === "negocio_ganho" && lead?.status !== "negocio_ganho") {
+      setPendingWin({ id, name: lead?.empresa || lead?.nome || "este lead", extraPatch: patch, valor: lead?.valor ?? null });
+      return;
+    }
     await updateLead(id, patch);
-    // Moveu de etapa → abre o popup de tarefa (se a etapa sugere uma).
+    // Moveu de etapa → popups da etapa (proposta no follow-up) + tarefa sugerida.
     if (patch.status && lead && patch.status !== lead.status) {
+      const merged = { ...lead, ...patch } as Lead;
+      // Follow-up: manda a proposta ANTES da tarefa (igual funil/extensão).
+      if (patch.status === "follow_up") {
+        setPendingProposta(merged); // abre o gerador de proposta (modal)
+        return;
+      }
       const tipo = STAGE_TASK_TIPO[patch.status];
-      if (tipo) setPendingTask({ lead: { ...lead, ...patch }, tipo });
+      if (tipo) setPendingTask({ lead: merged, tipo });
     }
   }
 
@@ -61,6 +109,16 @@ export default function AgendaPage() {
     if (!pendingLost) return;
     await updateLead(pendingLost.id, { ...pendingLost.extraPatch, motivo_perda: motivo });
     setPendingLost(null);
+  }
+
+  async function handleConfirmWin(criativo: string | null, valor: number) {
+    if (!pendingWin) return;
+    await updateLead(pendingWin.id, {
+      ...pendingWin.extraPatch,
+      valor,
+      ...(criativo != null ? codeToLeadFields(criativo) : {}),
+    });
+    setPendingWin(null);
   }
 
   function step(dir: 1 | -1) {
@@ -119,6 +177,33 @@ export default function AgendaPage() {
           <h2 className="ml-2 text-sm font-semibold capitalize text-zinc-200">{title}</h2>
         </div>
 
+        <div className="flex items-center gap-2">
+        {isAdmin && agendadores.length > 0 && (
+          <select
+            value={filterSdr ?? ""}
+            onChange={(e) => setFilterSdr(e.target.value || null)}
+            title="Filtrar por SDR que agendou"
+            className={`rounded-md border bg-zinc-900 px-2.5 py-1.5 text-xs outline-none [color-scheme:dark] hover:border-zinc-700 ${filterSdr ? "border-[#f5c518]/50 text-[#f5c518]" : "border-zinc-800 text-zinc-300"}`}
+          >
+            <option value="">👤 Todos que agendaram</option>
+            {agendadores.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        )}
+        {isAdmin && closers.length > 0 && (
+          <select
+            value={filterCloser ?? ""}
+            onChange={(e) => setFilterCloser(e.target.value || null)}
+            title="Filtrar por Closer responsável da reunião"
+            className={`rounded-md border bg-zinc-900 px-2.5 py-1.5 text-xs outline-none [color-scheme:dark] hover:border-zinc-700 ${filterCloser ? "border-[#f5c518]/50 text-[#f5c518]" : "border-zinc-800 text-zinc-300"}`}
+          >
+            <option value="">🤝 Todos os closers</option>
+            {closers.map((n) => (
+              <option key={n} value={n}>{n}</option>
+            ))}
+          </select>
+        )}
         <div className="flex rounded-md border border-zinc-800 bg-zinc-900 p-0.5 text-xs">
           {(["dia", "semana", "mes"] as ViewMode[]).map((v) => (
             <button
@@ -134,15 +219,16 @@ export default function AgendaPage() {
             </button>
           ))}
         </div>
+        </div>
       </div>
 
       <main className="flex flex-1 flex-col overflow-hidden">
         {view === "mes" ? (
-          <MonthView cursor={cursor} leads={leads} onClickLead={setSelected} />
+          <MonthView cursor={cursor} leads={visibleLeads} onClickLead={setSelected} />
         ) : view === "semana" ? (
-          <WeekView cursor={cursor} leads={leads} onClickLead={setSelected} />
+          <WeekView cursor={cursor} leads={visibleLeads} onClickLead={setSelected} />
         ) : (
-          <DayView cursor={cursor} leads={leads} onClickLead={setSelected} />
+          <DayView cursor={cursor} leads={visibleLeads} onClickLead={setSelected} />
         )}
       </main>
 
@@ -164,6 +250,19 @@ export default function AgendaPage() {
         onCancel={() => setPendingLost(null)}
         onConfirm={handleConfirmLost}
       />
+
+      <CreativeCodeDialog
+        open={pendingWin != null}
+        leadName={pendingWin?.name ?? ""}
+        initialValor={pendingWin?.valor ?? null}
+        onCancel={() => setPendingWin(null)}
+        onConfirm={handleConfirmWin}
+      />
+
+      {/* Follow-up: abre o gerador de proposta (modal). A tarefa sai da validade. */}
+      {pendingProposta && (
+        <PropostaModal lead={pendingProposta} onClose={() => setPendingProposta(null)} />
+      )}
 
       {/* Tarefa sugerida ao mover de etapa pela agenda (pré-preenchida, pode pular). */}
       <NewTaskDialog

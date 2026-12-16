@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Phone } from "lucide-react";
 import { getSupabase } from "@/lib/supabase/client";
-import { buildCallStats, type CallEventLite, type ResolvedRange } from "@/lib/reports";
+import { buildCallStats, formatResponseTime, type CallEventLite, type ResolvedRange } from "@/lib/reports";
 import { CALL_OUTCOME_LABELS, type Lead } from "@/lib/types";
 
 // Cores por resultado.
@@ -23,14 +23,25 @@ export function CallsReport({ leads, range }: { leads: Lead[]; range: ResolvedRa
   useEffect(() => {
     let alive = true;
     (async () => {
-      const { data } = await getSupabase()
-        .from("lead_events")
-        .select("lead_id, actor_name, created_at, payload")
-        .eq("tipo", "ligacao")
-        .order("created_at", { ascending: false })
-        .limit(5000);
+      // Pagina de 1000 em 1000 — o PostgREST/Supabase corta em 1000 por request
+      // (o "Max rows" do projeto ignora o .limit). Sem isso o total de ligações
+      // travava em 1000 e os períodos antigos sumiam.
+      const supabase = getSupabase();
+      const PAGE = 1000;
+      const all: CallEventLite[] = [];
+      for (let from = 0; from < 200_000; from += PAGE) {
+        const { data, error } = await supabase
+          .from("lead_events")
+          .select("lead_id, actor_name, created_at, payload")
+          .eq("tipo", "ligacao")
+          .order("created_at", { ascending: false })
+          .range(from, from + PAGE - 1);
+        if (error || !data) break;
+        all.push(...(data as CallEventLite[]));
+        if (data.length < PAGE) break;
+      }
       if (alive) {
-        setEvents((data as CallEventLite[]) ?? []);
+        setEvents(all);
         setLoading(false);
       }
     })();
@@ -58,9 +69,15 @@ export function CallsReport({ leads, range }: { leads: Lead[]; range: ResolvedRa
       ) : (
         <div className="space-y-3">
           {/* Cards de visão geral */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-7">
             <Stat label="Ligações" value={s.total} accent="text-zinc-100" />
             <Stat label="Taxa de atendimento" value={`${Math.round(s.taxaAtendimento)}%`} accent="text-emerald-300" />
+            <Stat
+              label="Tempo de resposta"
+              value={formatResponseTime(s.avgResponseMs)}
+              accent="text-violet-300"
+              title={`Tempo médio entre a entrada do lead e a 1ª ligação pra ele — base: ${s.respCount} lead(s) que chegaram no período e foram ligados`}
+            />
             <Stat label="Média / dia" value={s.mediaPorDia.toFixed(1)} accent="text-zinc-100" />
             <Stat label="Leads ligados" value={s.leadsUnicos} accent="text-sky-300" />
             <Stat label="…que agendaram" value={s.leadsAgendados} accent="text-fuchsia-300" />
@@ -90,7 +107,7 @@ export function CallsReport({ leads, range }: { leads: Lead[]; range: ResolvedRa
 
           {/* Tabela por SDR */}
           <div className="overflow-x-auto rounded-xl border border-zinc-900 bg-zinc-950/60 p-4">
-            <table className="w-full min-w-[640px] text-xs">
+            <table className="w-full min-w-[760px] text-xs">
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-wider text-zinc-500">
                   <th className="pb-2 font-medium">SDR</th>
@@ -101,6 +118,7 @@ export function CallsReport({ leads, range }: { leads: Lead[]; range: ResolvedRa
                   <th className="pb-2 text-right font-medium">Chamou até cair</th>
                   <th className="pb-2 text-right font-medium">Não chamou</th>
                   <th className="pb-2 text-right font-medium">Taxa atend.</th>
+                  <th className="pb-2 text-right font-medium" title="Tempo médio entrada do lead → 1ª ligação">Tempo resp.</th>
                   <th className="pb-2 text-right font-medium">Leads</th>
                 </tr>
               </thead>
@@ -115,6 +133,7 @@ export function CallsReport({ leads, range }: { leads: Lead[]; range: ResolvedRa
                     <td className="py-2 text-right tabular-nums text-amber-300">{r.chamou_ate_cair}</td>
                     <td className="py-2 text-right tabular-nums text-zinc-400">{r.nao_chamou}</td>
                     <td className="py-2 text-right font-semibold tabular-nums text-emerald-300">{Math.round(r.taxaAtendimento)}%</td>
+                    <td className="py-2 text-right tabular-nums text-violet-300">{formatResponseTime(r.avgResponseMs)}</td>
                     <td className="py-2 text-right tabular-nums text-sky-300">{r.leadsUnicos}</td>
                   </tr>
                 ))}
@@ -149,9 +168,9 @@ export function CallsReport({ leads, range }: { leads: Lead[]; range: ResolvedRa
   );
 }
 
-function Stat({ label, value, accent }: { label: string; value: string | number; accent: string }) {
+function Stat({ label, value, accent, title }: { label: string; value: string | number; accent: string; title?: string }) {
   return (
-    <div className="rounded-xl border border-zinc-900 bg-zinc-950/60 p-3">
+    <div className="rounded-xl border border-zinc-900 bg-zinc-950/60 p-3" title={title}>
       <div className={`text-lg font-bold tabular-nums ${accent}`}>{value}</div>
       <div className="text-[10px] leading-tight text-zinc-500">{label}</div>
     </div>

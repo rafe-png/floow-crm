@@ -8,7 +8,9 @@ import {
   Calendar,
   Check,
   ExternalLink,
+  Loader2,
   Lock,
+  MapPin,
   Pencil,
   Phone,
   Star,
@@ -18,6 +20,12 @@ import {
   X,
 } from "lucide-react";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/BrandIcons";
+import { webphoneManager } from "@/lib/api4com/webphone";
+import { codeLabel } from "@/components/lead/CreativeCodeDialog";
+import { ReuniaoMensagens } from "@/components/lead/ReuniaoMensagens";
+import { msgLocalizacao } from "@/lib/messages";
+import { CallRecordingPlayer, type CallRecording } from "@/components/lead/CallRecordingPlayer";
+import { useLeadEvents } from "@/lib/hooks/useLeads";
 import { DateTimePicker, busyStartsForDate, joinIso, splitIso } from "@/components/ui/DateTimePicker";
 import { LocalSelect } from "@/components/ui/LocalSelect";
 import { PersonSelect } from "@/components/ui/PersonSelect";
@@ -50,6 +58,7 @@ import {
   type SegmentoConfeccao,
   whatsappLink,
   WHATSAPP_TAB,
+  creativeCodeClean,
 } from "@/lib/types";
 import { computeLeadScore, PRIORITY_LABELS, PRIORITY_META } from "@/lib/lead-score";
 
@@ -84,9 +93,32 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
   const [meetLink, setMeetLink] = useState(lead.meet_link ?? "");
   const [saving, setSaving] = useState(false);
 
+  // Ligação por telefone (API4COM): origina a chamada; o widget flutuante do
+  // webphone assume o controle (cronômetro/mudo/desligar). Mesmo fluxo do funil.
+  const [calling, setCalling] = useState(false);
+  const [callMsg, setCallMsg] = useState<string | null>(null);
+  async function handleTelefone() {
+    if (calling) return;
+    setCalling(true);
+    setCallMsg("Conectando o telefone… atenda no fone 📞");
+    try {
+      await webphoneManager.placeCall({
+        leadId: lead.id,
+        phone: lead.telefone,
+        label: lead.empresa || lead.nome || lead.telefone,
+      });
+      setCallMsg(null); // widget do webphone assume daqui
+    } catch (e) {
+      setCallMsg(e instanceof Error ? e.message : "Erro ao ligar.");
+    } finally {
+      setCalling(false);
+      setTimeout(() => setCallMsg((m) => (m === null ? m : null)), 6000);
+    }
+  }
+
   const busyStarts = useMemo(
-    () => busyStartsForDate(leads, dateStr, lead.id),
-    [leads, dateStr, lead.id],
+    () => busyStartsForDate(leads, dateStr, { excludeId: lead.id, closerName: closerResp }),
+    [leads, dateStr, lead.id, closerResp],
   );
 
   async function handleSave() {
@@ -131,7 +163,8 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
   }
 
   async function handleDelete() {
-    if (!confirm(`Excluir o lead "${lead.nome}"?`)) return;
+    const ans = window.prompt(`⚠️ EXCLUIR "${lead.nome}" é PERMANENTE (não dá pra desfazer).\n\nPra confirmar, digite EXCLUIR:`);
+    if (ans?.trim().toUpperCase() !== "EXCLUIR") return;
     await onDelete(lead.id);
     onClose();
   }
@@ -161,7 +194,17 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            {lead.meet_link && !editing && (
+            {!editing && lead.local === "presencial" ? (
+              <a
+                href={whatsappLink(lead.telefone, msgLocalizacao(lead.nome))}
+                target={WHATSAPP_TAB}
+                className="hidden sm:flex items-center gap-1.5 rounded-md bg-[#25D366] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1da851]"
+                title="Enviar a localização do escritório no WhatsApp do lead"
+              >
+                <MapPin size={13} />
+                Localização
+              </a>
+            ) : lead.meet_link && !editing ? (
               <a
                 href={lead.meet_link}
                 target="_blank"
@@ -172,7 +215,7 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
                 <Video size={13} />
                 Abrir Meet
               </a>
-            )}
+            ) : null}
             <a
               href={whatsappLink(lead.telefone)}
               target={WHATSAPP_TAB}
@@ -181,6 +224,14 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
             >
               <WhatsAppIcon size={16} />
             </a>
+            <button
+              onClick={handleTelefone}
+              disabled={calling}
+              className="rounded p-1.5 text-sky-400 hover:bg-sky-400/10 disabled:opacity-50"
+              title="Ligar por telefone (API4COM)"
+            >
+              {calling ? <Loader2 size={16} className="animate-spin" /> : <Phone size={16} />}
+            </button>
             {lead.instagram && (
               <a
                 href={`https://instagram.com/${lead.instagram}`}
@@ -237,6 +288,11 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
               <X size={18} />
             </button>
           </div>
+          {callMsg && (
+            <div className="pointer-events-none fixed bottom-6 left-1/2 z-[80] -translate-x-1/2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs text-zinc-100 shadow-xl">
+              {callMsg}
+            </div>
+          )}
         </header>
 
         {/* Body */}
@@ -270,6 +326,29 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
 // ============================================================
 // Summary (view mode) — leitura limpa pro Closer
 // ============================================================
+// Gravações de ligação do lead (dos eventos tipo='ligacao' com recording no payload).
+// Some se não houver nenhuma. Player com seek + velocidade.
+function MeetingRecordings({ leadId, isAdmin }: { leadId: string; isAdmin: boolean }) {
+  const { events } = useLeadEvents(leadId);
+  const recs = events
+    .filter((e) => e.tipo === "ligacao" && (e.payload as { recording?: unknown } | null)?.recording)
+    .map((e) => ({ id: e.id, rec: (e.payload as { recording: CallRecording }).recording }));
+  if (recs.length === 0) return null;
+  return (
+    <div className="rounded-xl border border-zinc-800 bg-zinc-950/40 p-4">
+      <div className="mb-2 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-zinc-400">
+        🎙️ Gravações da ligação
+        <span className="rounded-full bg-zinc-800 px-1.5 py-0.5 text-[9px] text-zinc-400">{recs.length}</span>
+      </div>
+      <div className="space-y-2">
+        {recs.map((r) => (
+          <CallRecordingPlayer key={r.id} rec={r.rec} eventId={r.id} canDelete={isAdmin} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function SummaryView({ lead, onUpdate, viewerRole, isAdmin }: {
   lead: Lead;
   onUpdate: (id: string, patch: Partial<Lead>) => Promise<void>;
@@ -278,6 +357,11 @@ function SummaryView({ lead, onUpdate, viewerRole, isAdmin }: {
 }) {
   return (
     <div className="space-y-5">
+      <ReuniaoMensagens lead={lead} />
+
+      {/* Gravações da ligação (áudio tocável com seek/velocidade) */}
+      <MeetingRecordings leadId={lead.id} isAdmin={isAdmin} />
+
       {/* Agendamento */}
       <div className="rounded-xl border border-[#f5c518]/30 bg-[#f5c518]/5 p-4">
         {lead.data_agendamento ? (
@@ -299,7 +383,18 @@ function SummaryView({ lead, onUpdate, viewerRole, isAdmin }: {
           <div className="text-sm text-zinc-500">Sem data agendada</div>
         )}
 
-        {lead.meet_link && (
+        {lead.local === "presencial" ? (
+          <div className="mt-3 sm:hidden">
+            <a
+              href={whatsappLink(lead.telefone, msgLocalizacao(lead.nome))}
+              target={WHATSAPP_TAB}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#25D366] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1da851]"
+            >
+              <MapPin size={13} />
+              Localização
+            </a>
+          </div>
+        ) : lead.meet_link ? (
           <div className="mt-3 sm:hidden">
             <a
               href={lead.meet_link}
@@ -311,7 +406,7 @@ function SummaryView({ lead, onUpdate, viewerRole, isAdmin }: {
               Abrir Meet
             </a>
           </div>
-        )}
+        ) : null}
       </div>
 
       {/* Qualidade do lead */}
@@ -337,7 +432,21 @@ function SummaryView({ lead, onUpdate, viewerRole, isAdmin }: {
           {lead.instagram && (
             <span>@{lead.instagram}</span>
           )}
+          {(lead.cidade || lead.estado) && (
+            <span className="flex items-center gap-1">
+              <MapPin size={11} />
+              {[lead.cidade, lead.estado].filter(Boolean).join(" · ")}
+            </span>
+          )}
         </div>
+        {(lead.criativo_codigo_txt || lead.criativo_codigo != null) && (
+          <div className="flex items-center gap-1.5 pt-0.5 text-xs">
+            <span className="text-zinc-500">Criativo:</span>
+            <span className="rounded bg-[#f5c518]/10 px-1.5 py-0.5 font-semibold tabular-nums text-[#f5c518]">
+              {codeLabel(creativeCodeClean(lead.criativo_codigo_txt), lead.criativo_codigo)}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Responsáveis */}
@@ -593,8 +702,8 @@ function QualityBox({ lead }: { lead: Lead }) {
   const resumo: string[] = [];
   if (lead.bant_budget === "tem_verba") resumo.push("tem verba");
   else if (lead.bant_budget === "nao_tem") resumo.push("sem verba agora");
-  if (lead.bant_authority === "decisor") resumo.push("fala com o decisor");
-  else if (lead.bant_authority === "precisa_aprovar") resumo.push("precisa aprovar com outro");
+  if (lead.bant_authority === "decisor") resumo.push("é o decisor");
+  else if (lead.bant_authority === "tem_socio") resumo.push("tem sócio");
   if (lead.bant_timing === "agora") resumo.push("quer começar já");
   else if (lead.bant_timing === "sem_urgencia") resumo.push("sem urgência");
   if (lead.situacao === "com_com_demanda") resumo.push("tem clientes e demanda");

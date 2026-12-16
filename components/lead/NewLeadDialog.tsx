@@ -115,7 +115,7 @@ function NewLeadDialogBody({
   const [hora, setHora] = useState("");
   const [local, setLocal] = useState<LocalReuniao | null>(null);
 
-  const busyStarts = useMemo(() => busyStartsForDate(leads, data), [leads, data]);
+  const busyStarts = useMemo(() => busyStartsForDate(leads, data, { closerName: closerResp }), [leads, data, closerResp]);
 
   // Lead já cadastrado com o mesmo contato (telefone ou @instagram).
   const duplicate = useMemo(

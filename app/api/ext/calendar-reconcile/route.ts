@@ -12,7 +12,7 @@ import { getAdminSupabase } from "@/lib/supabase/server";
 import { createEvent, updateEvent, deleteEvent } from "@/lib/google/calendar";
 import type { Lead } from "@/lib/types";
 
-const DURATION_MIN = 60;
+const DURATION_MIN = 45;
 
 function buildSummary(lead: Pick<Lead, "empresa" | "nome">) {
   const company = lead.empresa?.trim();
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
 
   if (wantsEvent) {
     const { startIso, endIso } = dateRange(lead.data_agendamento as string);
-    const payload = { summary: buildSummary(lead), description: buildDescription(lead), startIso, endIso };
+    const payload = { summary: buildSummary(lead), description: buildDescription(lead), startIso, endIso, withMeet: lead.local !== "presencial" };
 
     if (lead.google_event_id) {
       const r = await updateEvent(lead.google_event_id, payload);

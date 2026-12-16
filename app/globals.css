@@ -69,6 +69,12 @@ body {
 }
 .floow-overlay { animation: floow-overlay-out 1.8s ease-out forwards; }
 
+@keyframes floow-toast-in {
+  0%   { opacity: 0; transform: translateX(16px) scale(0.98); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+.floow-transfer-toast { animation: floow-toast-in 0.25s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+
 @media (prefers-reduced-motion: reduce) {
-  .floow-pop, .floow-particle, .floow-ring, .floow-overlay { animation-duration: 0.01ms !important; }
+  .floow-pop, .floow-particle, .floow-ring, .floow-overlay, .floow-transfer-toast { animation-duration: 0.01ms !important; }
 }

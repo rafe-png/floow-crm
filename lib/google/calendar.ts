@@ -174,6 +174,9 @@ type CreateEventInput = {
   startIso: string;
   endIso: string;
   attendees?: { email: string }[];
+  // true = reunião ONLINE → cria sala do Google Meet. false = PRESENCIAL → sem Meet
+  // (nesse caso o vendedor manda a localização do escritório pelo WhatsApp).
+  withMeet?: boolean;
 };
 
 export async function createEvent(input: CreateEventInput): Promise<{
@@ -184,18 +187,24 @@ export async function createEvent(input: CreateEventInput): Promise<{
   const creds = await getValidCredentials();
   if (!creds) return null;
 
+  // Só cria sala do Meet quando a reunião é ONLINE (default). Presencial não gera link.
+  const wantMeet = input.withMeet !== false;
   const body = {
     summary: input.summary,
     description: input.description ?? "",
     start: { dateTime: input.startIso, timeZone: "America/Sao_Paulo" },
     end: { dateTime: input.endIso, timeZone: "America/Sao_Paulo" },
     attendees: input.attendees,
-    conferenceData: {
-      createRequest: {
-        requestId: `floow-${Date.now()}`,
-        conferenceSolutionKey: { type: "hangoutsMeet" },
-      },
-    },
+    ...(wantMeet
+      ? {
+          conferenceData: {
+            createRequest: {
+              requestId: `floow-${Date.now()}`,
+              conferenceSolutionKey: { type: "hangoutsMeet" },
+            },
+          },
+        }
+      : {}),
   };
 
   const url = `${CAL_API}/calendars/${encodeURIComponent(creds.calendar_id)}/events?conferenceDataVersion=1`;
@@ -214,10 +223,34 @@ export async function createEvent(input: CreateEventInput): Promise<{
   }
 
   const ev = (await res.json()) as CalendarEvent;
-  const meetLink =
+  let meetLink =
     ev.hangoutLink ??
     ev.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ??
     null;
+
+  // O Google cria a sala do Meet de forma ASSÍNCRONA: o POST normalmente volta com a
+  // conferência "pending" e SEM hangoutLink. Por isso o link às vezes não vinha e o
+  // botão "Abrir Meet" só aparecia depois de uma edição manual (presencial→online).
+  // Aqui a gente re-busca o evento algumas vezes, com um respiro, até o link ficar
+  // pronto — assim o meet_link já é capturado na criação.
+  if (wantMeet && !meetLink) {
+    const getUrl = `${CAL_API}/calendars/${encodeURIComponent(creds.calendar_id)}/events/${encodeURIComponent(ev.id)}?conferenceDataVersion=1`;
+    for (let i = 0; i < 4 && !meetLink; i++) {
+      await new Promise((r) => setTimeout(r, 600));
+      try {
+        const poll = await fetch(getUrl, { headers: { Authorization: `Bearer ${creds.access_token}` } });
+        if (!poll.ok) continue;
+        const pev = (await poll.json()) as CalendarEvent;
+        meetLink =
+          pev.hangoutLink ??
+          pev.conferenceData?.entryPoints?.find((p) => p.entryPointType === "video")?.uri ??
+          null;
+      } catch {
+        // tenta de novo no próximo ciclo
+      }
+    }
+  }
+
   return { eventId: ev.id, meetLink, htmlLink: ev.htmlLink ?? null };
 }
 
@@ -234,6 +267,26 @@ export async function updateEvent(eventId: string, input: Partial<CreateEventInp
   if (input.endIso) patch.end = { dateTime: input.endIso, timeZone: "America/Sao_Paulo" };
 
   const url = `${CAL_API}/calendars/${encodeURIComponent(creds.calendar_id)}/events/${encodeURIComponent(eventId)}?conferenceDataVersion=1`;
+
+  // Virou ONLINE e ainda não tem sala do Meet? cria agora. Só se NÃO existir — assim
+  // não regenera o link em edições comuns (nome/data) nem dá erro de "conference exists".
+  if (input.withMeet === true) {
+    try {
+      const g = await fetch(url, { headers: { Authorization: `Bearer ${creds.access_token}` } });
+      if (g.ok) {
+        const cur = (await g.json()) as CalendarEvent;
+        const hasMeet = !!(cur.hangoutLink || cur.conferenceData?.entryPoints?.length);
+        if (!hasMeet) {
+          patch.conferenceData = {
+            createRequest: {
+              requestId: `floow-${Date.now()}`,
+              conferenceSolutionKey: { type: "hangoutsMeet" },
+            },
+          };
+        }
+      }
+    } catch { /* segue sem mexer na conferência */ }
+  }
   const res = await fetch(url, {
     method: "PATCH",
     headers: {

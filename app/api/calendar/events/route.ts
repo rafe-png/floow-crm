@@ -13,6 +13,7 @@ type Body = {
   startIso: string;
   endIso: string;
   attendees?: { email: string }[];
+  withMeet?: boolean; // online → cria Meet; presencial → sem Meet
 };
 
 export async function POST(req: NextRequest) {

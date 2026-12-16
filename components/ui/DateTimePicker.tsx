@@ -47,6 +47,17 @@ function overlapsBusy(slotMin: number, busyStarts: number[]): boolean {
 }
 
 /**
+ * true se iniciar uma reunião em `time` (HH:MM) conflita com `busyStarts`. Rede de
+ * segurança pro confirmar (ex.: escolheu a hora antes do Closer e depois trocou o
+ * Closer — o slot pode ter virado ocupado sem o estado da hora ser limpo).
+ */
+export function timeOverlapsBusy(time: string, busyStarts: number[]): boolean {
+  const m = hhmmToMinutes(time);
+  if (m == null) return false;
+  return overlapsBusy(m, busyStarts);
+}
+
+/**
  * Data (1 input) + horário (1 seletor rolável de 15 em 15 min).
  * Seleciona apenas o início; a reunião sempre dura 1h e reserva a 1h seguinte.
  * Horários que conflitam com reuniões já marcadas no dia ficam desabilitados.
@@ -152,18 +163,31 @@ export function DateTimePicker({
 /**
  * Minutos-do-dia das reuniões já marcadas em `dateStr` (YYYY-MM-DD).
  * Ignora o lead `excludeId` (ao editar) e leads com negócio perdido.
+ *
+ * TRAVA POR CLOSER: cada Closer tem a própria agenda, então só reuniões DESSE
+ * Closer ocupam horário (o 18h do Rafe não bloqueia o 18h do Leo). `closerName`:
+ *  - `undefined`  → sem filtro de Closer (comportamento global antigo);
+ *  - string vazia / `null` → um Closer deveria estar escolhido mas não está →
+ *    não trava nada (não dá pra saber a agenda de ninguém ainda);
+ *  - nome do Closer → só as reuniões em que `closer_responsavel` for esse nome.
  */
 export function busyStartsForDate(
   leads: Lead[],
   dateStr: string,
-  excludeId?: string,
+  opts?: { excludeId?: string; closerName?: string | null },
 ): number[] {
   if (!dateStr) return [];
+  const excludeId = opts?.excludeId;
+  const hasCloserCtx = opts !== undefined && "closerName" in opts;
+  const closer = (opts?.closerName ?? "").trim();
+  // Contexto de Closer presente mas nenhum escolhido → sem trava.
+  if (hasCloserCtx && !closer) return [];
   const out: number[] = [];
   for (const l of leads) {
     if (!l.data_agendamento) continue;
     if (excludeId && l.id === excludeId) continue;
     if (l.status === "negocio_perdido") continue;
+    if (hasCloserCtx && (l.closer_responsavel ?? "").trim() !== closer) continue;
     const d = new Date(l.data_agendamento);
     if (isNaN(d.getTime())) continue;
     const localDate = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

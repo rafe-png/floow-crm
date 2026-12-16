@@ -1,15 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { TopBar } from "@/components/layout/TopBar";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
 import { TaskItem } from "@/components/tasks/TaskItem";
 import { TaskAgenda } from "@/components/tasks/TaskAgenda";
+import { TaskKanban } from "@/components/tasks/TaskKanban";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useTasksContext } from "@/lib/contexts/TasksContext";
 import { useTeamContext } from "@/lib/contexts/TeamContext";
-import type { Task } from "@/lib/types";
+import { TASK_TIPO_LABELS, TASK_TIPO_OPTIONS, type Task, type TaskTipo } from "@/lib/types";
 
 type FilterKey = "abertas" | "hoje" | "atrasadas" | "concluidas" | "todas";
 
@@ -87,17 +88,32 @@ function groupTasks(tasks: Task[]): { label: string; items: Task[] }[] {
 export default function TarefasPage() {
   const { tasks: allTasks } = useTasksContext();
   const { leads } = useLeadsContext();
-  const { members } = useTeamContext();
-  const [mode, setMode] = useState<"agenda" | "lista">("agenda");
-  const [filter, setFilter] = useState<FilterKey>("abertas");
+  const { members, currentMember } = useTeamContext();
+  // Abre já em Lista, filtro "Hoje" e responsável = usuário logado.
+  const [mode, setMode] = useState<"agenda" | "lista" | "kanban">("lista");
+  const [filter, setFilter] = useState<FilterKey>("hoje");
   const [assignee, setAssignee] = useState<string | null>(null); // null = todos
+  const [tipoFilter, setTipoFilter] = useState<TaskTipo | null>(null); // null = todos os tipos
   const [newOpen, setNewOpen] = useState(false);
   const [editing, setEditing] = useState<Task | null>(null);
 
-  // Filtro por responsável (aplica na agenda e na lista).
+  // Pré-seleciona o responsável = usuário logado (uma vez, quando o membro carrega).
+  // Depois disso, o usuário pode trocar livremente (inclusive pra "Todos").
+  const defaultedAssignee = useRef(false);
+  useEffect(() => {
+    if (!defaultedAssignee.current && currentMember?.name) {
+      setAssignee(currentMember.name);
+      defaultedAssignee.current = true;
+    }
+  }, [currentMember?.name]);
+
+  // Filtros por responsável e por TIPO (aplicam em agenda, kanban e lista).
   const tasks = useMemo(
-    () => (assignee ? allTasks.filter((t) => t.assignee === assignee) : allTasks),
-    [allTasks, assignee],
+    () => allTasks.filter((t) =>
+      (!assignee || t.assignee === assignee) &&
+      (!tipoFilter || (t.tipo ?? "outro") === tipoFilter),
+    ),
+    [allTasks, assignee, tipoFilter],
   );
 
   const filtered = useMemo(() => filterTasks(tasks, filter), [tasks, filter]);
@@ -119,7 +135,7 @@ export default function TarefasPage() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Alternador Agenda | Lista */}
           <div className="flex rounded-md border border-zinc-800 bg-zinc-900 p-0.5 text-xs">
-            {(["agenda", "lista"] as const).map((m) => (
+            {(["lista", "kanban", "agenda"] as const).map((m) => (
               <button key={m} onClick={() => setMode(m)}
                 className={`rounded px-3 py-1 capitalize transition-colors ${mode === m ? "bg-[#f5c518] font-semibold text-zinc-950" : "text-zinc-400 hover:text-zinc-200"}`}>
                 {m}
@@ -137,6 +153,19 @@ export default function TarefasPage() {
             <option value="">👤 Todos os responsáveis</option>
             {members.map((m) => (
               <option key={m.id} value={m.name}>{m.name}</option>
+            ))}
+          </select>
+
+          {/* Filtro por TIPO de tarefa */}
+          <select
+            value={tipoFilter ?? ""}
+            onChange={(e) => setTipoFilter((e.target.value || null) as TaskTipo | null)}
+            className="rounded-md border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 outline-none [color-scheme:dark] hover:border-zinc-700 focus:border-[#f5c518]"
+            title="Filtrar por tipo de tarefa"
+          >
+            <option value="">🏷️ Todos os tipos</option>
+            {TASK_TIPO_OPTIONS.map((tp) => (
+              <option key={tp} value={tp}>{TASK_TIPO_LABELS[tp]}</option>
             ))}
           </select>
 
@@ -168,6 +197,10 @@ export default function TarefasPage() {
       {mode === "agenda" ? (
         <main className="flex flex-1 flex-col overflow-hidden px-2 py-2 sm:px-4">
           <TaskAgenda tasks={tasks} onClickTask={setEditing} />
+        </main>
+      ) : mode === "kanban" ? (
+        <main className="flex flex-1 flex-col overflow-hidden px-2 py-3 sm:px-4">
+          <TaskKanban tasks={tasks} onClickTask={setEditing} />
         </main>
       ) : (
         <main className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">

@@ -49,6 +49,25 @@ function instanceForSdr(name: string | null): Instance | null {
   }
 }
 
+// Instância do BANCO (team_zapi por membro). Prioridade sobre o env.
+async function instanceForSdrDB(
+  admin: ReturnType<typeof getAdminSupabase>,
+  memberId: string | undefined,
+): Promise<Instance | null> {
+  if (!memberId) return null;
+  try {
+    const { data } = await admin
+      .from("team_zapi")
+      .select("instance_id, token, client_token")
+      .eq("team_member_id", memberId)
+      .maybeSingle();
+    if (data?.instance_id && data?.token) {
+      return { instanceId: data.instance_id as string, token: data.token as string, clientToken: (data.client_token as string) || undefined };
+    }
+  } catch { /* tabela ausente → fallback env */ }
+  return null;
+}
+
 export async function POST(req: NextRequest) {
   const token = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
   if (!token) return reply({ ok: false, error: "sem token" }, 401);
@@ -72,11 +91,11 @@ export async function POST(req: NextRequest) {
   // Quem é o SDR (pra saber por qual número/instância enviar).
   const { data: member } = await admin
     .from("team_members")
-    .select("name")
+    .select("id, name")
     .eq("email", user.email)
     .maybeSingle();
   const sdrName = (member?.name as string) ?? null;
-  const inst = instanceForSdr(sdrName);
+  const inst = (await instanceForSdrDB(admin, member?.id as string | undefined)) ?? instanceForSdr(sdrName);
   if (!inst) {
     return reply(
       { ok: false, error: `Sem instância do Z-API configurada pra "${sdrName ?? "usuário"}".` },

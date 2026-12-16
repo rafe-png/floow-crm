@@ -1,12 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import { format, isPast, isToday } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { Calendar, ExternalLink, Pencil, Trash2, User } from "lucide-react";
+import { Calendar, ExternalLink, Pencil, Repeat, Trash2, User } from "lucide-react";
 import Link from "next/link";
 import { useTasksContext } from "@/lib/contexts/TasksContext";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
-import { WhatsAppIcon } from "@/components/icons/BrandIcons";
+import { InstagramIcon, WhatsAppIcon } from "@/components/icons/BrandIcons";
+import { RecurringDoneDialog } from "@/components/tasks/RecurringDoneDialog";
 import { TASK_TIPO_ICONS, TASK_TIPO_LABELS, TASK_TIPO_COLORS, WHATSAPP_TAB, whatsappLink, type Task } from "@/lib/types";
 
 type Props = {
@@ -16,13 +18,19 @@ type Props = {
 };
 
 export function TaskItem({ task, showLead = true, onEdit }: Props) {
-  const { toggleDone, deleteTask } = useTasksContext();
+  const { toggleDone, completeTask, deleteTask } = useTasksContext();
   const { leads } = useLeadsContext();
+  const [askRecur, setAskRecur] = useState(false);
 
   const lead = task.lead_id ? leads.find((l) => l.id === task.lead_id) : null;
   const due = task.due_at ? new Date(task.due_at) : null;
   const overdue = due && !task.done && isPast(due) && !isToday(due);
   const dueToday = due && isToday(due);
+
+  function handleToggle() {
+    if (!task.done && task.recorrente) setAskRecur(true); // recorrente → pergunta
+    else toggleDone(task.id, !task.done);
+  }
 
   return (
     <div
@@ -30,8 +38,11 @@ export function TaskItem({ task, showLead = true, onEdit }: Props) {
         task.done ? "border-zinc-900 opacity-60" : overdue ? "border-rose-500/30 bg-rose-500/5" : "border-zinc-800"
       }`}
     >
+      {askRecur && (
+        <RecurringDoneDialog task={task} onCancel={() => setAskRecur(false)} onChoose={(c) => { setAskRecur(false); completeTask(task, c.mode === "hoje" ? { hojeIso: c.dueIso } : c.mode); }} />
+      )}
       <button
-        onClick={() => toggleDone(task.id, !task.done)}
+        onClick={handleToggle}
         className={`mt-0.5 h-4 w-4 shrink-0 rounded border transition-colors ${
           task.done
             ? "border-emerald-500 bg-emerald-500"
@@ -53,6 +64,11 @@ export function TaskItem({ task, showLead = true, onEdit }: Props) {
             style={{ color: TASK_TIPO_COLORS[task.tipo], background: `${TASK_TIPO_COLORS[task.tipo]}1f` }}
           >
             {TASK_TIPO_ICONS[task.tipo]} {TASK_TIPO_LABELS[task.tipo]}
+          </span>
+        )}
+        {task.recorrente && !task.done && (
+          <span className="mb-1 ml-1 inline-flex items-center gap-1 rounded bg-[#f5c518]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#f5c518]" title="Tarefa recorrente — recria ao concluir">
+            <Repeat size={10} /> recorrente
           </span>
         )}
         <div className={`text-sm ${task.done ? "text-zinc-500 line-through" : "text-zinc-100"}`}>
@@ -96,6 +112,19 @@ export function TaskItem({ task, showLead = true, onEdit }: Props) {
             >
               <WhatsAppIcon size={10} />
               WhatsApp
+            </a>
+          )}
+          {lead && lead.instagram && (
+            <a
+              href={`https://instagram.com/${lead.instagram.replace(/^@/, "")}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center gap-1 rounded bg-[#E1306C]/10 px-1.5 py-0.5 font-medium text-[#E1306C] hover:bg-[#E1306C]/20"
+              title={`@${lead.instagram.replace(/^@/, "")} no Instagram`}
+            >
+              <InstagramIcon size={10} />
+              Instagram
             </a>
           )}
         </div>

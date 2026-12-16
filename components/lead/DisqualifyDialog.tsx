@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { X } from "lucide-react";
-import { MOTIVO_DESQUALIFICACAO_LABELS, type MotivoDesqualificacao } from "@/lib/types";
+import { MOTIVO_DESQUALIFICACAO_LABELS, MOTIVO_DESQUALIFICACAO_OPTIONS, type MotivoDesqualificacao } from "@/lib/types";
 
 type Props = {
   open: boolean;
@@ -51,7 +51,7 @@ export function DisqualifyDialog({ open, leadName, onCancel, onConfirm }: Props)
 
         <div className="px-5 py-4">
           <div className="flex flex-wrap gap-1.5">
-            {(Object.keys(MOTIVO_DESQUALIFICACAO_LABELS) as MotivoDesqualificacao[]).map((opt) => {
+            {MOTIVO_DESQUALIFICACAO_OPTIONS.map((opt) => {
               const selected = motivo === opt;
               return (
                 <button

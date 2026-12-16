@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   if (!guard.ok) return guard.response;
   const { admin } = guard;
 
-  let body: { name?: string; emoji?: string | null; owner?: string | null; urls?: string[] };
+  let body: { name?: string; emoji?: string | null; owner?: string | null; urls?: string[]; turno?: string | null; abordagem?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -28,12 +28,14 @@ export async function POST(req: Request) {
   }
   const owner = body.owner?.trim() || null; // null = todos
   const emoji = body.emoji?.trim() || null;
+  const turno = ["dia", "tarde", "noite"].includes(body.turno ?? "") ? body.turno : null;
+  const abordagem = !!body.abordagem;
 
   const { count } = await admin.from("audio_snippets").select("id", { count: "exact", head: true });
 
   const { data, error } = await admin
     .from("audio_snippets")
-    .insert({ name, emoji, owner, urls, ordem: count ?? 0, active: true })
+    .insert({ name, emoji, owner, urls, turno, abordagem, ordem: count ?? 0, active: true })
     .select("id")
     .single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

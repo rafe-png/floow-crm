@@ -9,6 +9,8 @@ import { LeadsProvider } from "@/lib/contexts/LeadsContext";
 import { TasksProvider } from "@/lib/contexts/TasksContext";
 import { TeamProvider } from "@/lib/contexts/TeamContext";
 import { TaskNotifier } from "@/components/tasks/TaskNotifier";
+import { LeadTransferNotifier } from "@/components/lead/LeadTransferNotifier";
+import { WebphoneWidget } from "@/components/api4com/WebphoneWidget";
 import { MobileBottomNav, Sidebar } from "./Sidebar";
 
 const NO_CHROME_PATHS = ["/login"];
@@ -30,11 +32,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               <MetaSpendProvider>
                <PeriodProvider>
                 <Sidebar />
-                <div className="flex h-screen flex-col md:pl-16 pb-16 md:pb-0">
+                <div className="flex h-screen flex-col pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0 md:pl-16">
                   {children}
                 </div>
                 <MobileBottomNav />
                 <TaskNotifier />
+                <LeadTransferNotifier />
+                <WebphoneWidget />
                </PeriodProvider>
               </MetaSpendProvider>
             </AdInvestmentsProvider>

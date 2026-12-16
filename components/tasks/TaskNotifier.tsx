@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useTasksContext } from "@/lib/contexts/TasksContext";
+import { useTeamContext } from "@/lib/contexts/TeamContext";
 import type { Task } from "@/lib/types";
 
 const STORAGE_KEY = "floow:notified-tasks";
@@ -58,6 +59,8 @@ function showNotification(task: Task) {
  */
 export function TaskNotifier() {
   const { tasks } = useTasksContext();
+  const { currentMember } = useTeamContext();
+  const myName = currentMember?.name ?? null;
 
   // Solicita permissão na montagem (uma vez)
   useEffect(() => {
@@ -73,6 +76,8 @@ export function TaskNotifier() {
       let changed = false;
       for (const t of tasks) {
         if (t.done || !t.notify || !t.due_at) continue;
+        // Só notifica o RESPONSÁVEL pela tarefa (assignee === usuário logado).
+        if (!myName || t.assignee !== myName) continue;
         if (notified.has(t.id)) continue;
         const due = new Date(t.due_at).getTime();
         // Notifica se o due está dentro da próxima janela OU já passou (atrasada nunca notificada)
@@ -87,7 +92,7 @@ export function TaskNotifier() {
     check();
     const id = setInterval(check, CHECK_INTERVAL_MS);
     return () => clearInterval(id);
-  }, [tasks]);
+  }, [tasks, myName]);
 
   return null;
 }

@@ -1,0 +1,349 @@
+/* Painel do floow CRM sobre o WhatsApp Web. Tudo escopado em #floow-* pra não
+   vazar estilo pro WhatsApp (nem o contrário). Tema dark, acento amarelo #f5c518. */
+
+#floow-fab {
+  position: fixed; left: 14px; top: 50%; transform: translateY(-50%); z-index: 2147483646;
+  width: 48px; height: 48px; border-radius: 999px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: linear-gradient(145deg, #ffd94a, #f5c518); color: #0a0a0a; border: none; cursor: pointer;
+  font: 800 27px/1 -apple-system, system-ui, sans-serif;
+  box-shadow: 0 6px 20px rgba(245,197,24,.28), 0 2px 6px rgba(0,0,0,.4);
+  transition: transform .15s ease, box-shadow .15s ease;
+}
+#floow-fab:hover { transform: translateY(-50%) scale(1.06); box-shadow: 0 8px 26px rgba(245,197,24,.4); }
+#floow-fab.hidden { display: none; }
+
+#floow-panel {
+  position: fixed; top: 0; right: 0; z-index: 2147483647;
+  width: 366px; height: 100vh; display: flex; flex-direction: column;
+  background: #0b0b0d; color: #e7e9ee; border-left: 1px solid #26262b;
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  box-shadow: -12px 0 40px rgba(0,0,0,.5);
+  transition: transform .22s cubic-bezier(.22,1,.36,1);
+}
+#floow-panel.collapsed { transform: translateX(100%); }
+#floow-body::-webkit-scrollbar, #floow-panel .floow-modal-body::-webkit-scrollbar { width: 8px; }
+#floow-body::-webkit-scrollbar-thumb, #floow-panel .floow-modal-body::-webkit-scrollbar-thumb { background: #2a2a30; border-radius: 8px; }
+
+/* Header */
+#floow-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 13px 16px; border-bottom: 1px solid #1c1c20; flex: 0 0 auto;
+  background: linear-gradient(180deg, #131316, #0b0b0d);
+}
+#floow-panel .floow-brand { display: flex; align-items: center; gap: 8px; font-weight: 800; font-size: 14px; letter-spacing: .01em; color: #f5c518; }
+#floow-conn { width: 8px; height: 8px; border-radius: 999px; background: #52525b; box-shadow: 0 0 0 3px rgba(82,82,91,.15); transition: all .2s; }
+#floow-conn.on { background: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,.18); }
+#floow-conn.off { background: #52525b; box-shadow: 0 0 0 3px rgba(82,82,91,.15); }
+#floow-panel .floow-x {
+  background: none; border: none; color: #71717a; font-size: 20px; cursor: pointer; line-height: 1;
+  width: 28px; height: 28px; border-radius: 7px; display: flex; align-items: center; justify-content: center; transition: all .15s;
+}
+#floow-panel .floow-x:hover { color: #e7e9ee; background: #1c1c20; }
+
+/* Corpo / seções */
+#floow-body { flex: 1 1 auto; overflow-y: auto; padding: 6px 0 28px; }
+
+/* Barra de busca fixa no cabeçalho + dropdown de resultados */
+#floow-search { position: relative; flex: 0 0 auto; padding: 8px 12px; border-bottom: 1px solid #161619; background: #0b0b0d; }
+#floow-panel #floow-search .floow-input { margin: 0; width: 100%; box-sizing: border-box; }
+#floow-search-results {
+  position: absolute; left: 12px; right: 12px; top: calc(100% - 2px); z-index: 60;
+  display: none; flex-direction: column; gap: 4px;
+  background: #121215; border: 1px solid #26262b; border-radius: 10px; padding: 6px;
+  max-height: 340px; overflow-y: auto; box-shadow: 0 14px 34px rgba(0,0,0,.55);
+}
+#floow-search-results.open { display: flex; }
+#floow-panel .floow-section { padding: 14px 16px; border-bottom: 1px solid #161619; }
+#floow-panel .floow-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#floow-panel .floow-title { font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: #6b6b73; margin-bottom: 9px; }
+#floow-panel .floow-hint { font-size: 11px; line-height: 1.45; color: #71717a; margin-top: 6px; }
+#floow-panel .floow-chat { font-size: 12px; color: #a1a1aa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#floow-panel .floow-empty { text-align: center; }
+#floow-panel .floow-debug { margin-top: 12px; font-size: 10px; color: #4b4b52; word-break: break-all; padding: 6px 8px; background: #121215; border-radius: 6px; }
+
+/* Inputs */
+#floow-panel .floow-input {
+  width: 100%; box-sizing: border-box; background: #121218; border: 1px solid #2a2a33;
+  border-radius: 8px; padding: 10px 12px; color: #e7e9ee; font-size: 13px; outline: none; margin-bottom: 8px;
+  transition: border-color .15s, box-shadow .15s;
+}
+#floow-panel .floow-input::placeholder { color: #5b5b63; }
+#floow-panel .floow-input:focus { border-color: #f5c518; box-shadow: 0 0 0 3px rgba(245,197,24,.12); }
+#floow-panel .floow-textarea { resize: vertical; min-height: 88px; line-height: 1.5; }
+
+/* Botões */
+#floow-panel .floow-btn {
+  width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; cursor: pointer;
+  background: #1a1a1f; border: 1px solid #2a2a33; color: #e7e9ee; font-size: 13px; font-weight: 600;
+  transition: all .15s;
+}
+#floow-panel .floow-btn:hover { border-color: #3f3f4a; background: #1f1f26; }
+#floow-panel .floow-btn-primary { background: linear-gradient(145deg, #ffd94a, #f5c518); border-color: transparent; color: #0a0a0a; }
+#floow-panel .floow-btn-primary:hover { filter: brightness(1.05); }
+#floow-panel .floow-btn-primary:disabled { opacity: .4; cursor: default; filter: none; }
+
+/* Botão "Ligar pelo app" — verde WhatsApp em tom "tinted" (igual às pills/badges) */
+#floow-panel .floow-wa {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  margin-top: 12px; text-decoration: none;
+  background: rgba(37, 211, 102, 0.12);
+  border: 1px solid rgba(37, 211, 102, 0.4);
+  color: #3ddc84;
+}
+#floow-panel .floow-wa:hover {
+  background: rgba(37, 211, 102, 0.2);
+  border-color: rgba(37, 211, 102, 0.65);
+  color: #4ff0a0;
+}
+#floow-panel .floow-wa svg { flex: 0 0 auto; opacity: .95; }
+
+/* Link do Instagram do lead */
+#floow-panel .floow-ig {
+  display: inline-flex; align-items: center; gap: 6px;
+  margin-top: 8px; text-decoration: none;
+  padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  background: rgba(225, 48, 108, 0.12);
+  border: 1px solid rgba(225, 48, 108, 0.4);
+  color: #f472b6;
+  transition: all .13s;
+}
+#floow-panel .floow-ig:hover {
+  background: rgba(225, 48, 108, 0.2);
+  border-color: rgba(225, 48, 108, 0.65);
+  color: #f9a8d4;
+}
+#floow-panel .floow-ig svg { flex: 0 0 auto; }
+
+/* Histórico de ligações (contador) */
+#floow-panel .floow-callinfo {
+  margin-top: 8px; font-size: 11px; color: #9aa4b2;
+}
+
+/* Interruptor "Gravar ligação" (abaixo do botão de ligar) */
+#floow-panel .floow-recsw {
+  display: flex; align-items: center; gap: 8px; width: 100%; margin-top: 6px;
+  padding: 7px 10px; border-radius: 8px; cursor: pointer;
+  background: #131316; border: 1px solid #26262b; color: #9aa4b2;
+  font-size: 12px; font-weight: 600; text-align: left;
+}
+#floow-panel .floow-recsw:hover { border-color: #3a3a42; }
+#floow-panel .floow-recsw.locked { cursor: default; opacity: .85; }
+#floow-panel .floow-recsw.locked:hover { border-color: #26262b; }
+#floow-panel .floow-recsw.on { background: rgba(239,68,68,.10); border-color: rgba(239,68,68,.45); color: #fca5a5; }
+#floow-panel .floow-recsw-track {
+  flex: 0 0 auto; width: 30px; height: 17px; border-radius: 999px; background: #3a3a42;
+  position: relative; transition: background .15s;
+}
+#floow-panel .floow-recsw.on .floow-recsw-track { background: #ef4444; }
+#floow-panel .floow-recsw-knob {
+  position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 999px;
+  background: #fff; transition: left .15s;
+}
+#floow-panel .floow-recsw.on .floow-recsw-knob { left: 15px; }
+
+/* Aviso de possível quebra da extensão (layout do WhatsApp mudou) */
+#floow-panel .floow-alert {
+  margin: 0 0 10px; padding: 10px 12px; border-radius: 8px;
+  background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.45);
+}
+#floow-panel .floow-alert-title { font-size: 13px; font-weight: 700; color: #fca5a5; }
+#floow-panel .floow-alert-body { margin-top: 4px; font-size: 11px; color: #fecaca; line-height: 1.4; }
+#floow-panel .floow-alert-list { margin: 4px 0 0; padding-left: 16px; }
+#floow-panel .floow-alert-list li { margin: 2px 0; }
+#floow-panel .floow-alert .floow-link { margin-top: 6px; color: #fca5a5; }
+
+/* Botões de áudio pronto */
+#floow-panel .floow-audio {
+  background: rgba(56, 189, 248, 0.1); border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #7dd3fc; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+  transition: all .13s;
+}
+#floow-panel .floow-audio:hover { background: rgba(56, 189, 248, 0.18); border-color: rgba(56, 189, 248, 0.55); }
+#floow-panel .floow-audio:disabled { opacity: .5; cursor: default; }
+
+#floow-panel .floow-link { background: none; border: none; color: #f5c518; cursor: pointer; font-size: 12px; font-weight: 600; padding: 0; text-decoration: none; transition: opacity .15s; }
+#floow-panel .floow-link:hover { opacity: .75; }
+#floow-panel .floow-msg { font-size: 12px; color: #fb7185; margin-bottom: 6px; min-height: 14px; }
+
+/* Card do lead */
+#floow-panel .floow-leadname { font-size: 17px; font-weight: 800; letter-spacing: -.01em; color: #fafafa; line-height: 1.25; }
+#floow-panel .floow-leadsub { font-size: 12px; color: #9a9aa3; margin-top: 2px; }
+#floow-panel .floow-badge {
+  display: inline-flex; align-items: center; gap: 6px; margin-top: 10px;
+  border: 1px solid currentColor; border-radius: 999px; padding: 4px 11px 4px 8px; font-size: 11.5px; font-weight: 700;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+#floow-panel .floow-meta {
+  margin-top: 12px; display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #a8a8b0;
+  background: #111114; border: 1px solid #1c1c20; border-radius: 9px; padding: 10px 12px;
+}
+#floow-panel .floow-dot { width: 8px; height: 8px; border-radius: 999px; display: inline-block; flex: 0 0 auto; }
+
+/* Grade de etapas */
+#floow-panel .floow-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#floow-panel .floow-stage {
+  display: flex; align-items: center; gap: 7px; text-align: left;
+  background: #16161a; border: 1px solid #26262d; color: #b4b4bc;
+  border-radius: 8px; padding: 8px 9px; font-size: 12px; font-weight: 500; cursor: pointer; transition: all .13s;
+}
+#floow-panel .floow-stage:hover { border-color: #3f3f4a; background: #1c1c22; color: #f0f0f3; transform: translateY(-1px); }
+#floow-panel .floow-stage.active { background: color-mix(in srgb, currentColor 14%, #101014); border-color: currentColor; font-weight: 700; cursor: default; transform: none; }
+#floow-panel .floow-stage.locked { opacity: .38; cursor: not-allowed; }
+#floow-panel .floow-stage.locked:hover { transform: none; background: #16161a; border-color: #26262d; }
+
+/* Busca / lista */
+#floow-panel .floow-list { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; }
+#floow-panel .floow-listitem {
+  display: flex; align-items: center; gap: 9px; text-align: left;
+  background: #16161a; border: 1px solid #26262d; border-radius: 9px; padding: 9px 10px; cursor: pointer; color: #e7e9ee; transition: all .13s;
+}
+#floow-panel .floow-listitem:hover { border-color: #3f3f4a; background: #1c1c22; }
+#floow-panel .floow-listname { flex: 1 1 auto; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#floow-panel .floow-listtag { font-size: 10px; color: #8a8a93; text-transform: uppercase; letter-spacing: .04em; }
+#floow-panel .floow-footer { display: flex; align-items: center; justify-content: space-between; border-bottom: none; }
+#floow-panel .floow-who { display: flex; align-items: center; gap: 12px; }
+
+/* Datetime escuro */
+#floow-panel input[type="datetime-local"] { color-scheme: dark; }
+
+/* Modais (regras de etapa) */
+#floow-panel .floow-modal {
+  position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.66); backdrop-filter: blur(2px); padding: 16px;
+  animation: floow-fade .15s ease;
+}
+@keyframes floow-fade { from { opacity: 0 } to { opacity: 1 } }
+#floow-panel .floow-modal-card {
+  width: 100%; max-height: 90%; display: flex; flex-direction: column;
+  background: #101014; border: 1px solid #2a2a32; border-radius: 12px; overflow: hidden;
+  box-shadow: 0 16px 48px rgba(0,0,0,.5);
+}
+#floow-panel .floow-modal-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 14px; border-bottom: 1px solid #1c1c20;
+}
+#floow-panel .floow-modal-body { padding: 14px; overflow-y: auto; }
+
+#floow-panel .floow-qlabel { font-size: 11px; font-weight: 700; color: #c7c7cf; margin: 10px 0 6px; }
+#floow-panel .floow-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+#floow-panel .floow-pill {
+  background: #16161a; border: 1px solid #26262d; color: #a8a8b0;
+  border-radius: 999px; padding: 6px 11px; font-size: 12px; cursor: pointer; transition: all .13s;
+}
+#floow-panel .floow-pill:hover { border-color: #3f3f4a; color: #f0f0f3; }
+#floow-panel .floow-pill.sel { background: rgba(245,197,24,.16); border-color: rgba(245,197,24,.55); color: #f5c518; font-weight: 600; }
+
+/* Toast */
+#floow-flash {
+  position: absolute; left: 16px; right: 16px; bottom: 16px; z-index: 6;
+  background: #1a1a1f; border: 1px solid #3a3a44; color: #fafafa;
+  padding: 10px 13px; border-radius: 10px; font-size: 12px; font-weight: 500; text-align: center;
+  box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  opacity: 0; transform: translateY(10px); transition: all .2s cubic-bezier(.22,1,.36,1); pointer-events: none;
+}
+#floow-flash.show { opacity: 1; transform: translateY(0); }
+
+/* ===== Navegação / funil de vendas dentro da extensão ===== */
+#floow-panel .floow-nav { padding: 8px 12px 0; }
+#floow-panel .floow-nav-btn {
+  width: 100%; display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 9px 12px; border-radius: 10px; cursor: pointer;
+  background: rgba(245,197,24,0.12); border: 1px solid rgba(245,197,24,0.4);
+  color: #f5c518; font-size: 13px; font-weight: 700; transition: all .13s;
+}
+#floow-panel .floow-nav-btn:hover { background: rgba(245,197,24,0.2); border-color: rgba(245,197,24,0.65); }
+
+#floow-panel .floow-funnel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+#floow-panel .floow-funnel-stage {
+  display: flex; align-items: center; gap: 6px; text-align: left; cursor: pointer;
+  padding: 8px 10px; border-radius: 8px; background: #16181d; border: 1px solid #2a2f3a;
+  color: #e7e9ee; font-size: 12px; transition: all .12s;
+}
+#floow-panel .floow-funnel-stage:hover { border-color: #f5c518aa; background: #1c1f26; }
+#floow-panel .floow-funnel-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#floow-panel .floow-funnel-count { font-weight: 700; color: #9aa4b2; font-size: 12px; }
+
+#floow-panel .floow-stagelist { display: flex; flex-direction: column; gap: 5px; max-height: 60vh; overflow-y: auto; }
+#floow-panel .floow-leaditem {
+  display: flex; align-items: center; gap: 8px; text-align: left; cursor: pointer;
+  padding: 9px 11px; border-radius: 9px; background: #16181d; border: 1px solid #2a2f3a; transition: filter .12s;
+}
+#floow-panel .floow-leaditem:hover { filter: brightness(1.25); }
+#floow-panel .floow-leaditem.nodial { opacity: .5; cursor: default; }
+#floow-panel .floow-leaditem-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#floow-panel .floow-leaditem-name { font-size: 13px; font-weight: 600; color: #e7e9ee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#floow-panel .floow-leaditem-sub { font-size: 11px; color: #7a8290; }
+#floow-panel .floow-heatbadge { flex: 0 0 auto; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+
+#floow-panel .floow-back-funnel {
+  width: 100%; padding: 7px 10px; border-radius: 8px; cursor: pointer;
+  background: #16181d; border: 1px solid #2a2f3a; color: #9aa4b2; font-size: 12px; font-weight: 600; transition: all .12s;
+}
+#floow-panel .floow-back-funnel:hover { border-color: #f5c518aa; color: #e7e9ee; }
+
+/* Jornada no funil (histórico de etapas) */
+#floow-panel .floow-journey { display: flex; flex-direction: column; gap: 4px; }
+#floow-panel .floow-journey-row { display: flex; align-items: center; gap: 7px; font-size: 12px; }
+#floow-panel .floow-journey-label { flex: 1; min-width: 0; color: #cbd2da; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#floow-panel .floow-journey-date { flex: 0 0 auto; color: #7a8290; font-size: 10px; }
+
+/* Tarefas do lead */
+#floow-panel .floow-tasklist { display: flex; flex-direction: column; gap: 5px; margin-bottom: 10px; }
+#floow-panel .floow-task-row { display: flex; align-items: center; gap: 7px; padding: 7px 9px; border-radius: 8px; background: #16181d; border: 1px solid #2a2f3a; }
+#floow-panel .floow-task-check { flex: 0 0 auto; width: 20px; height: 20px; border-radius: 999px; border: 1px solid #3f3f4a; background: none; color: #9aa4b2; cursor: pointer; font-size: 13px; line-height: 1; }
+#floow-panel .floow-task-check:hover { border-color: #34d399; color: #34d399; }
+#floow-panel .floow-task-title { flex: 1; min-width: 0; font-size: 12.5px; color: #e7e9ee; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#floow-panel .floow-task-due { flex: 0 0 auto; font-size: 10px; color: #f5c518; }
+
+/* Trava de edição (lead de outra pessoa) + seletor de SDR (admin) */
+#floow-panel .floow-lock {
+  margin-top: 10px; padding: 7px 10px; border-radius: 8px; font-size: 11.5px; font-weight: 600;
+  background: rgba(245,158,11,0.12); border: 1px solid rgba(245,158,11,0.4); color: #fbbf24;
+}
+#floow-panel .floow-sdrsel {
+  width: 100%; box-sizing: border-box; margin: 2px 0; padding: 5px 8px; border-radius: 7px;
+  background: #121218; border: 1px solid #2a2a33; color: #e7e9ee; font-size: 12px; outline: none; color-scheme: dark;
+}
+#floow-panel .floow-sdrsel:focus { border-color: #f5c518; }
+
+/* Nav: botão de tarefas */
+#floow-panel .floow-nav-tasks { margin-top: 6px; background: rgba(167,139,250,0.12); border-color: rgba(167,139,250,0.4); color: #c4b5fd; }
+#floow-panel .floow-nav-tasks:hover { background: rgba(167,139,250,0.2); border-color: rgba(167,139,250,0.65); }
+
+/* Botão 💬 (abrir conversa) no card da lista do funil */
+#floow-panel .floow-leaditem-wa {
+  flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(37,211,102,0.12); border: 1px solid rgba(37,211,102,0.4); font-size: 15px;
+  transition: all .12s;
+}
+#floow-panel .floow-leaditem-wa:hover { background: rgba(37,211,102,0.22); border-color: rgba(37,211,102,0.65); }
+
+/* Alerta de tarefa no horário — flutuante sobre o WhatsApp Web (fora do painel) */
+#floow-alert-host {
+  position: fixed; top: 16px; right: 16px; z-index: 2147483647;
+  display: flex; flex-direction: column; gap: 10px; width: 320px; max-width: 90vw;
+  font-family: -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+}
+#floow-alert-host .floow-taskalert {
+  background: #0f0f12; border: 1px solid #f5c51855; border-left: 4px solid #f5c518;
+  border-radius: 10px; padding: 10px 12px; box-shadow: 0 10px 30px rgba(0,0,0,.5);
+  animation: floowAlertIn .18s ease-out;
+}
+@keyframes floowAlertIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+#floow-alert-host .floow-taskalert-top { display: flex; align-items: flex-start; gap: 8px; }
+#floow-alert-host .floow-taskalert-title { flex: 1; font-size: 13px; font-weight: 700; color: #fafafa; line-height: 1.25; }
+#floow-alert-host .floow-taskalert-x { background: none; border: none; color: #71717a; font-size: 18px; line-height: 1; cursor: pointer; padding: 0 2px; }
+#floow-alert-host .floow-taskalert-x:hover { color: #e4e4e7; }
+#floow-alert-host .floow-taskalert-sub { margin-top: 3px; font-size: 11px; color: #a1a1aa; }
+#floow-alert-host .floow-taskalert-actions { display: flex; gap: 6px; margin-top: 9px; }
+#floow-alert-host .floow-taskalert-btn {
+  flex: 1; border-radius: 7px; padding: 7px 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+  background: #1c1c20; border: 1px solid #2a2a30; color: #e7e9ee;
+}
+#floow-alert-host .floow-taskalert-btn:hover { border-color: #3a3a42; }
+#floow-alert-host .floow-taskalert-btn.primary { background: rgba(37,211,102,.12); border-color: rgba(37,211,102,.45); color: #25D366; }
+/* Alerta de LEAD (novo/atribuído): acento verde pra diferenciar do alerta de tarefa (amarelo). */
+#floow-alert-host .floow-leadalert { border-left-color: #25D366; border-color: #25D36655; }

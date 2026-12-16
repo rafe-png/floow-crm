@@ -12,6 +12,7 @@ type Patch = {
   description?: string;
   startIso?: string;
   endIso?: string;
+  withMeet?: boolean; // true = virou online → garante a sala do Meet
 };
 
 export async function PATCH(

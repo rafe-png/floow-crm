@@ -15,7 +15,11 @@ type Props = {
 
 const START_HOUR = 7;
 const END_HOUR = 21;
-const HOUR_HEIGHT = 48; // px
+const HOUR_HEIGHT = 60; // px
+const DURATION_MIN = 45; // duração média da reunião
+// Altura do card = proporcional à duração (45 min), NÃO a hora cheia — senão o
+// card "vaza" pra baixo e encosta na reunião seguinte (falsa sobreposição).
+const MEETING_HEIGHT = (DURATION_MIN / 60) * HOUR_HEIGHT;
 
 function startOfWeek(d: Date) {
   const x = new Date(d);
@@ -177,7 +181,7 @@ export function WeekView({ cursor, leads, onClickLead }: Props) {
               visible.map((l) => {
                 const dt = new Date(l.data_agendamento!);
                 const startMin = dt.getHours() * 60 + dt.getMinutes();
-                return { id: l.id, startMin, endMin: startMin + 60 };
+                return { id: l.id, startMin, endMin: startMin + DURATION_MIN };
               }),
             );
 
@@ -196,7 +200,7 @@ export function WeekView({ cursor, leads, onClickLead }: Props) {
                 {visible.map((l) => {
                   const date = new Date(l.data_agendamento!);
                   const top = meetingPosition(date);
-                  const end = new Date(date.getTime() + 60 * 60 * 1000);
+                  const end = new Date(date.getTime() + DURATION_MIN * 60 * 1000);
                   const isPast = date.getTime() < now.getTime();
                   const c = STATUS_COLORS[l.status];
                   const pos = overlapStyle(placed.get(l.id));
@@ -205,7 +209,7 @@ export function WeekView({ cursor, leads, onClickLead }: Props) {
                       key={l.id}
                       onClick={() => onClickLead(l)}
                       className={`absolute overflow-hidden rounded p-1.5 text-left ${c.bg} ${c.border} border ${isPast ? "brightness-[0.55] hover:brightness-90" : "hover:brightness-125"}`}
-                      style={{ top, height: HOUR_HEIGHT - 2, left: pos.left, width: pos.width }}
+                      style={{ top, height: MEETING_HEIGHT - 2, left: pos.left, width: pos.width }}
                       title={`${format(date, "HH:mm")}–${format(end, "HH:mm")} · ${l.empresa || l.nome}`}
                     >
                       <div className={`truncate text-[10px] font-medium ${c.text}`}>

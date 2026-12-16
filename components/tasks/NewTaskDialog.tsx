@@ -1,7 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Check, Copy, X } from "lucide-react";
+import { msgLembrete } from "@/lib/messages";
 import { DateTimePicker, joinIso, splitIso } from "@/components/ui/DateTimePicker";
 import { useAuth } from "@/lib/hooks/useAuth";
 import { useTasksContext } from "@/lib/contexts/TasksContext";
@@ -87,7 +88,16 @@ function Body({
   );
   const [leadId, setLeadId] = useState<string | null>(task ? task.lead_id : lead?.id ?? null);
   const linkedLead = lead ?? leadsForPicker.find((l) => l.id === leadId) ?? null;
+  const [copiedLemb, setCopiedLemb] = useState(false);
+  async function copyLembrete() {
+    if (!linkedLead) return;
+    try {
+      await navigator.clipboard.writeText(msgLembrete(linkedLead.nome, linkedLead.data_agendamento, linkedLead.local));
+      setCopiedLemb(true); setTimeout(() => setCopiedLemb(false), 1600);
+    } catch { /* clipboard bloqueado — texto visível na prévia */ }
+  }
   const [notify, setNotify] = useState(task ? task.notify : true);
+  const [recorrente, setRecorrente] = useState(task ? task.recorrente : true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -119,6 +129,7 @@ function Body({
           assignee,
           notify,
           tipo,
+          recorrente,
         });
       } else {
         await createTask(
@@ -130,6 +141,7 @@ function Body({
             assignee,
             notify,
             tipo,
+            recorrente,
           },
           user?.email ?? null,
         );
@@ -181,6 +193,19 @@ function Body({
         </header>
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto space-y-4 px-5 py-4">
+          {tipo === "lembrete_reuniao" && linkedLead && (
+            <div className="rounded-lg border border-[#25D366]/30 bg-[#25D366]/5 p-3">
+              <div className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-[#25D366]">Mensagem de lembrete</div>
+              <div className="whitespace-pre-wrap text-xs leading-relaxed text-zinc-300">
+                {msgLembrete(linkedLead.nome, linkedLead.data_agendamento, linkedLead.local)}
+              </div>
+              <button type="button" onClick={copyLembrete}
+                className="mt-2 flex items-center gap-1.5 rounded-md border border-[#25D366]/40 bg-[#25D366]/10 px-3 py-1.5 text-xs font-semibold text-[#25D366] hover:bg-[#25D366]/20">
+                {copiedLemb ? <Check size={13} /> : <Copy size={13} />} {copiedLemb ? "Copiado!" : "Copiar mensagem"}
+              </button>
+            </div>
+          )}
+
           <Field label="Tipo de tarefa">
             <div className="flex flex-wrap gap-1.5">
               {TASK_TIPO_OPTIONS.map((t) => {
@@ -291,6 +316,18 @@ function Body({
               className="accent-[#f5c518]"
             />
             Notificar no navegador na hora
+          </label>
+
+          <label className="flex items-start gap-2 rounded-lg border border-zinc-800 bg-zinc-900/40 px-3 py-2 text-xs text-zinc-300">
+            <input
+              type="checkbox"
+              checked={recorrente}
+              onChange={(e) => setRecorrente(e.target.checked)}
+              className="mt-0.5 accent-[#f5c518]"
+            />
+            <span>
+              <b className="text-zinc-200">🔁 Tarefa recorrente</b> — ao concluir, recria a mesma pro dia seguinte no mesmo horário. Ideal pra follow-up até o cliente responder/pagar.
+            </span>
           </label>
 
           {error && (

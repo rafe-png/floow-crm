@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
-import { DateTimePicker, busyStartsForDate, joinIso, splitIso } from "@/components/ui/DateTimePicker";
+import { DateTimePicker, busyStartsForDate, timeOverlapsBusy, joinIso, splitIso } from "@/components/ui/DateTimePicker";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { LOCAL_ICONS, LOCAL_LABELS, type LocalReuniao } from "@/lib/types";
 
@@ -34,7 +34,8 @@ export function CloserSelectDialog({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const busyStarts = useMemo(() => busyStartsForDate(leads, dateStr), [leads, dateStr]);
+  // Trava por CLOSER: só as reuniões do Closer selecionado ocupam horário.
+  const busyStarts = useMemo(() => busyStartsForDate(leads, dateStr, { closerName: sel }), [leads, dateStr, sel]);
 
   if (!open) return null;
 
@@ -42,7 +43,8 @@ export function CloserSelectDialog({
     const iso = joinIso(dateStr, timeStr);
     if (!sel) { setError("Escolha o Closer responsável."); return; }
     if (!iso) { setError("Escolha a data e a hora da reunião."); return; }
-    if (!local) { setError("Escolha o local da reunião."); return; }
+    if (timeOverlapsBusy(timeStr, busyStarts)) { setError(`Esse horário já está ocupado na agenda do Closer ${sel}. Escolha outro.`); return; }
+    if (!local) { setError("Escolha o formato (presencial ou online)."); return; }
     setSaving(true);
     setError(null);
     try {

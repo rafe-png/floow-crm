@@ -1,5 +1,5 @@
 import { differenceInCalendarDays, format, parseISO } from "date-fns";
-import type { AdInvestment, MetaAdSpendDay } from "@/lib/types";
+import type { AdInvestment, MetaAdSpendDay, MetaCampaignSpendDay } from "@/lib/types";
 
 /** "yyyy-MM-dd" de uma Date. */
 export function dayKey(d: Date): string {
@@ -112,4 +112,26 @@ export function cac(spend: number, ganhos: number): number | null {
 /** Custo por lead = investimento ÷ nº de leads. null se não houve lead. */
 export function custoPorLead(spend: number, leads: number): number | null {
   return leads > 0 ? spend / leads : null;
+}
+
+/**
+ * Gasto da Meta (R$) por campanha na janela [start, end]. Agrupa as linhas diárias
+ * (nível anúncio, da tabela meta_campaign_spend_daily) por campaign_id. start null =
+ * todo o histórico. Retorna um Map campaign_id → gasto.
+ */
+export function campaignSpendInWindow(
+  rows: MetaCampaignSpendDay[],
+  start: Date | null,
+  end: Date,
+): Map<string, number> {
+  const startKey = start ? dayKey(start) : null;
+  const endKey = dayKey(end);
+  const out = new Map<string, number>();
+  for (const r of rows) {
+    if (startKey && r.day < startKey) continue;
+    if (r.day > endKey) continue;
+    const id = r.campaign_id || "";
+    out.set(id, (out.get(id) || 0) + (Number(r.spend) || 0));
+  }
+  return out;
 }

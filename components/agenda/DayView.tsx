@@ -15,6 +15,9 @@ type Props = {
 const START_HOUR = 7;
 const END_HOUR = 21;
 const HOUR_HEIGHT = 56; // px
+const DURATION_MIN = 45; // duração média da reunião
+// Altura proporcional à duração (45 min) — evita o card encostar no de baixo.
+const MEETING_HEIGHT = (DURATION_MIN / 60) * HOUR_HEIGHT;
 
 function isSameDay(a: Date, b: Date) {
   return (
@@ -76,7 +79,7 @@ export function DayView({ cursor, leads, onClickLead }: Props) {
         visibleMeetings.map((l) => {
           const dt = new Date(l.data_agendamento!);
           const startMin = dt.getHours() * 60 + dt.getMinutes();
-          return { id: l.id, startMin, endMin: startMin + 60 };
+          return { id: l.id, startMin, endMin: startMin + DURATION_MIN };
         }),
       ),
     [visibleMeetings],
@@ -146,7 +149,7 @@ export function DayView({ cursor, leads, onClickLead }: Props) {
 
             {visibleMeetings.map((l) => {
               const date = new Date(l.data_agendamento!);
-              const end = new Date(date.getTime() + 60 * 60 * 1000);
+              const end = new Date(date.getTime() + DURATION_MIN * 60 * 1000);
               const top = position(date);
               const isPast = date.getTime() < now.getTime();
               const c = STATUS_COLORS[l.status];
@@ -155,7 +158,7 @@ export function DayView({ cursor, leads, onClickLead }: Props) {
                   key={l.id}
                   onClick={() => onClickLead(l)}
                   className={`absolute overflow-hidden rounded-md p-2 text-left ${c.bg} ${c.border} border ${isPast ? "brightness-[0.55] hover:brightness-90" : "hover:brightness-125"}`}
-                  style={{ top, height: HOUR_HEIGHT - 4, ...(() => { const p = overlapStyle(placed.get(l.id)); return { left: p.left, width: p.width }; })() }}
+                  style={{ top, height: MEETING_HEIGHT - 3, ...(() => { const p = overlapStyle(placed.get(l.id)); return { left: p.left, width: p.width }; })() }}
                   title={`${format(date, "HH:mm")}–${format(end, "HH:mm")} · ${l.empresa || l.nome}`}
                 >
                   <div className={`text-[11px] font-semibold ${c.text}`}>

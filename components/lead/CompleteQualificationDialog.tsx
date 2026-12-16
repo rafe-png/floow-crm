@@ -3,15 +3,13 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 import { PillRow } from "@/components/ui/Pills";
+import { EstadoCidadeSelect } from "@/components/ui/EstadoCidadeSelect";
 import {
   BANT_AUTHORITY_LABELS,
   BANT_BUDGET_LABELS,
   BANT_NEED_LABELS,
   BANT_TIMING_LABELS,
   CANAL_VENDAS_LABELS,
-  ESTOQUE_LABELS,
-  ESTRUTURA_LABELS,
-  EXPERIENCIA_LABELS,
   FONTE_LABELS,
   HISTORICO_LABELS,
   SITUACAO_LABELS,
@@ -21,9 +19,6 @@ import {
   type BantNeed,
   type BantTiming,
   type CanalVendas,
-  type EstoqueNivel,
-  type EstruturaComercial,
-  type Experiencia,
   type HistoricoTrafego,
   type Lead,
   type LeadFonte,
@@ -39,12 +34,11 @@ type Props = {
 };
 
 export function CompleteQualificationDialog({ lead, targetStatus, onCancel, onConfirm }: Props) {
-  const [experiencia, setExperiencia] = useState<Experiencia | null>(lead.experiencia);
   const [situacao, setSituacao] = useState<Situacao | null>(lead.situacao);
   const [canalVendas, setCanalVendas] = useState<CanalVendas | null>(lead.canal_vendas);
-  const [estoque, setEstoque] = useState<EstoqueNivel | null>(lead.estoque);
   const [historico, setHistorico] = useState<HistoricoTrafego | null>(lead.historico);
-  const [estrutura, setEstrutura] = useState<EstruturaComercial | null>(lead.estrutura);
+  const [estado, setEstado] = useState<string | null>(lead.estado);
+  const [cidade, setCidade] = useState<string | null>(lead.cidade);
   const [bantBudget, setBantBudget] = useState<BantBudget | null>(lead.bant_budget);
   const [bantAuthority, setBantAuthority] = useState<BantAuthority | null>(lead.bant_authority);
   const [bantNeed, setBantNeed] = useState<BantNeed | null>(lead.bant_need);
@@ -55,8 +49,12 @@ export function CompleteQualificationDialog({ lead, targetStatus, onCancel, onCo
   const [error, setError] = useState<string | null>(null);
 
   async function handleConfirm() {
-    if (!experiencia || !situacao || !canalVendas || !estoque || !historico || !estrutura) {
-      setError("Preencha toda a qualificação (experiência, situação, canal, estoque, histórico, estrutura).");
+    if (!estado || !cidade) {
+      setError("Selecione o estado e a cidade do lead.");
+      return;
+    }
+    if (!situacao || !canalVendas || !historico) {
+      setError("Preencha a qualificação (situação, canal de vendas, histórico de tráfego).");
       return;
     }
     if (!bantBudget || !bantAuthority || !bantNeed || !bantTiming) {
@@ -71,12 +69,11 @@ export function CompleteQualificationDialog({ lead, targetStatus, onCancel, onCo
     setError(null);
     try {
       await onConfirm({
-        experiencia,
         situacao,
         canal_vendas: canalVendas,
-        estoque,
         historico,
-        estrutura,
+        estado,
+        cidade,
         bant_budget: bantBudget,
         bant_authority: bantAuthority,
         bant_need: bantNeed,
@@ -113,25 +110,28 @@ export function CompleteQualificationDialog({ lead, targetStatus, onCancel, onCo
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
           <section className="space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Localização</h3>
+            <label className="block">
+              <span className="mb-1 block text-xs font-medium text-zinc-400">Estado e cidade *</span>
+              <EstadoCidadeSelect
+                estado={estado}
+                cidade={cidade}
+                onChange={(v) => { setEstado(v.estado); setCidade(v.cidade); }}
+              />
+            </label>
+          </section>
+
+          <section className="space-y-3">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">Qualificação</h3>
-            <PillRow label="Experiência (tempo de mercado)" value={experiencia}
-              options={Object.entries(EXPERIENCIA_LABELS).map(([v, l]) => ({ value: v as Experiencia, label: l }))}
-              onChange={setExperiencia} />
             <PillRow label="Situação atual" value={situacao}
               options={Object.entries(SITUACAO_LABELS).map(([v, l]) => ({ value: v as Situacao, label: l }))}
               onChange={setSituacao} />
             <PillRow label="Canal de vendas" value={canalVendas}
               options={Object.entries(CANAL_VENDAS_LABELS).map(([v, l]) => ({ value: v as CanalVendas, label: l }))}
               onChange={setCanalVendas} />
-            <PillRow label="Estoque pronta entrega" value={estoque}
-              options={Object.entries(ESTOQUE_LABELS).map(([v, l]) => ({ value: v as EstoqueNivel, label: l }))}
-              onChange={setEstoque} />
             <PillRow label="Histórico de tráfego pago" value={historico}
               options={Object.entries(HISTORICO_LABELS).map(([v, l]) => ({ value: v as HistoricoTrafego, label: l }))}
               onChange={setHistorico} />
-            <PillRow label="Estrutura comercial" value={estrutura}
-              options={Object.entries(ESTRUTURA_LABELS).map(([v, l]) => ({ value: v as EstruturaComercial, label: l }))}
-              onChange={setEstrutura} />
           </section>
 
           <section className="space-y-3">

@@ -2,95 +2,100 @@
 
 import { useState } from "react";
 import { X } from "lucide-react";
+import { useAdCodes } from "@/lib/hooks/useAdCodes";
 
-/** Formata o código do criativo como [01], [02], … [100]. */
+/** Formata um código numérico como [01]. (Mantido p/ compatibilidade.) */
 export function formatCreativeCode(n: number | null | undefined): string {
   if (n == null) return "—";
   return `[${String(n).padStart(2, "0")}]`;
 }
 
-const STEP = 10; // "mostre 10 por vez"
+/** Rótulo do criativo priorizando o texto (alfanumérico, ex: V7V3) e caindo no número. */
+export function codeLabel(txt: string | null | undefined, num: number | null | undefined): string {
+  if (txt) return `[${txt}]`;
+  if (num != null) return `[${String(num).padStart(2, "0")}]`;
+  return "—";
+}
 
 type PickerProps = {
-  value: number | null;
+  value: string | null;
   // null = remover a seleção (clicar no código já selecionado desmarca).
-  onChange: (v: number | null) => void;
+  onChange: (v: string | null) => void;
 };
 
-/** Grade de códigos: começa em 10, carrega +10, ou digita pra pular pra altos. */
+/** Grade dos códigos de anúncio CADASTRADOS (Configurações) — aceita alfanuméricos
+ *  (ex: V7V3, C1-25). Campo abaixo pra digitar um código avulso não cadastrado. */
 export function CreativeCodePicker({ value, onChange }: PickerProps) {
-  // Garante que o valor já escolhido (mesmo alto) caiba na grade.
-  const [max, setMax] = useState(() => Math.max(STEP, value ? Math.ceil(value / STEP) * STEP : STEP));
-  const [jump, setJump] = useState("");
+  const codes = useAdCodes();
+  const [custom, setCustom] = useState("");
+  const known = value == null || codes.some((c) => c.code === value);
 
-  const codes = Array.from({ length: max }, (_, i) => i + 1);
-
-  function applyJump() {
-    const n = parseInt(jump, 10);
-    if (Number.isNaN(n) || n < 1) return;
-    if (n > max) setMax(Math.ceil(n / STEP) * STEP);
-    onChange(n);
-    setJump("");
+  function useCustom() {
+    const c = custom.trim().toUpperCase();
+    if (!c) return;
+    onChange(c);
+    setCustom("");
   }
 
   return (
     <div>
-      <div className="grid grid-cols-5 gap-1.5 sm:grid-cols-10">
-        {codes.map((n) => {
-          const selected = value === n;
-          return (
-            <button
-              key={n}
-              type="button"
-              title={selected ? "Clique pra remover a seleção" : undefined}
-              onClick={() => onChange(selected ? null : n)}
-              className={`rounded-md border px-0 py-2 text-xs font-semibold tabular-nums transition-colors ${
-                selected
-                  ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200"
-                  : "border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200"
-              }`}
-            >
-              {String(n).padStart(2, "0")}
-            </button>
-          );
-        })}
-      </div>
+      {codes.length > 0 ? (
+        <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+          {codes.map((c) => {
+            const selected = value === c.code;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                title={selected ? "Clique pra remover a seleção" : c.label || undefined}
+                onClick={() => onChange(selected ? null : c.code)}
+                className={`flex items-center justify-center gap-1.5 rounded-md border px-2 py-2 text-xs font-semibold transition-colors ${
+                  selected
+                    ? "border-emerald-500/60 bg-emerald-500/20 text-emerald-200"
+                    : "border-zinc-800 bg-zinc-900 text-zinc-300 hover:border-zinc-700 hover:text-zinc-100"
+                }`}
+              >
+                <span>[{c.code}]</span>
+                {c.label && <span className="truncate text-[10px] font-normal text-zinc-500">{c.label}</span>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <p className="rounded-md border border-zinc-800 bg-zinc-900/50 px-3 py-2 text-xs text-zinc-500">
+          Nenhum código cadastrado ainda. Cadastre em <b className="text-zinc-300">Configurações → Códigos de anúncio</b>, ou digite um abaixo.
+        </p>
+      )}
 
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <input
+          value={custom}
+          onChange={(e) => setCustom(e.target.value.toUpperCase())}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); useCustom(); } }}
+          placeholder="Outro código (ex: V7V3)"
+          className="w-40 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs uppercase text-zinc-200 outline-none focus:border-[#f5c518]"
+        />
         <button
           type="button"
-          onClick={() => setMax((m) => m + STEP)}
+          onClick={useCustom}
           className="rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-700"
         >
-          Mostrar mais 10
+          Usar
         </button>
         {value != null && (
           <button
             type="button"
             onClick={() => onChange(null)}
-            className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 hover:border-rose-500/50"
+            className="ml-auto rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300 hover:border-rose-500/50"
           >
-            Remover seleção
+            Remover
           </button>
         )}
-        <div className="ml-auto flex items-center gap-1.5">
-          <input
-            value={jump}
-            onChange={(e) => setJump(e.target.value.replace(/\D/g, ""))}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); applyJump(); } }}
-            inputMode="numeric"
-            placeholder="nº"
-            className="w-16 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-200 outline-none focus:border-[#f5c518]"
-          />
-          <button
-            type="button"
-            onClick={applyJump}
-            className="rounded-md border border-zinc-800 bg-zinc-900 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-700"
-          >
-            Ir
-          </button>
-        </div>
       </div>
+
+      {value != null && !known && (
+        <p className="mt-2 text-xs text-emerald-300">Selecionado: <span className="font-semibold">[{value}]</span></p>
+      )}
     </div>
   );
 }
@@ -98,24 +103,31 @@ export function CreativeCodePicker({ value, onChange }: PickerProps) {
 type DialogProps = {
   open: boolean;
   leadName: string;
-  initial?: number | null;
+  initial?: string | null;
+  initialValor?: number | null;
   onCancel: () => void;
-  /** Confirma com o código (ou null se "pular"). */
-  onConfirm: (codigo: number | null) => Promise<void>;
+  /** Confirma com o valor do negócio (obrigatório) + o código (ou null se pular). */
+  onConfirm: (codigo: string | null, valor: number) => Promise<void>;
 };
 
-/** Popup que pede o código do criativo antes de comemorar o negócio ganho. */
-export function CreativeCodeDialog({ open, leadName, initial = null, onCancel, onConfirm }: DialogProps) {
-  const [codigo, setCodigo] = useState<number | null>(initial);
+/** Popup ao marcar negócio GANHO: exige o valor do negócio + (opcional) o criativo. */
+export function CreativeCodeDialog({ open, leadName, initial = null, initialValor = null, onCancel, onConfirm }: DialogProps) {
+  const [codigo, setCodigo] = useState<string | null>(initial);
+  const [valor, setValor] = useState<string>(initialValor != null ? String(initialValor) : "");
   const [saving, setSaving] = useState(false);
 
   if (!open) return null;
 
-  async function confirm(value: number | null) {
+  const valorNum = Number(valor);
+  const valorOk = valor.trim() !== "" && Number.isFinite(valorNum) && valorNum > 0;
+
+  async function confirm(value: string | null) {
+    if (!valorOk) return;
     setSaving(true);
     try {
-      await onConfirm(value);
+      await onConfirm(value, valorNum);
       setCodigo(null);
+      setValor("");
     } finally {
       setSaving(false);
     }
@@ -132,9 +144,9 @@ export function CreativeCodeDialog({ open, leadName, initial = null, onCancel, o
       >
         <header className="flex items-start justify-between gap-3 border-b border-zinc-800 px-5 py-3">
           <div>
-            <h2 className="text-base font-semibold text-zinc-100">Qual criativo trouxe esse cliente?</h2>
+            <h2 className="text-base font-semibold text-zinc-100">🎉 Fechou! Registre o valor do negócio</h2>
             <p className="mt-0.5 text-xs text-zinc-500">
-              {leadName} · o código que aparece na conversa (ex: <span className="tabular-nums">[01]</span>)
+              {leadName} · o valor é obrigatório pra marcar como ganho
             </p>
           </div>
           <button onClick={onCancel} className="text-zinc-500 hover:text-zinc-300" aria-label="Cancelar">
@@ -143,6 +155,27 @@ export function CreativeCodeDialog({ open, leadName, initial = null, onCancel, o
         </header>
 
         <div className="flex-1 overflow-y-auto px-5 py-4">
+          {/* Valor do negócio — obrigatório */}
+          <label className="mb-1.5 block text-sm font-medium text-zinc-200">
+            Valor do negócio (R$) <span className="text-emerald-400">*</span>
+          </label>
+          <div className="relative">
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-zinc-500">R$</span>
+            <input
+              type="number"
+              min="1"
+              step="1"
+              autoFocus
+              value={valor}
+              onChange={(e) => setValor(e.target.value)}
+              placeholder="Ex: 1397"
+              className="w-full rounded-md border border-zinc-800 bg-zinc-900 py-2 pl-9 pr-3 text-sm text-zinc-100 outline-none focus:border-emerald-500"
+            />
+          </div>
+
+          <div className="mt-5 mb-1.5 text-sm font-medium text-zinc-200">
+            Qual criativo trouxe esse cliente? <span className="text-xs font-normal text-zinc-500">(opcional)</span>
+          </div>
           <CreativeCodePicker value={codigo} onChange={setCodigo} />
         </div>
 
@@ -150,18 +183,19 @@ export function CreativeCodeDialog({ open, leadName, initial = null, onCancel, o
           <button
             onClick={() => confirm(null)}
             type="button"
-            disabled={saving}
-            className="rounded-md px-3 py-2 text-sm text-zinc-500 hover:text-zinc-300 disabled:opacity-50"
+            disabled={saving || !valorOk}
+            title={!valorOk ? "Preencha o valor do negócio" : "Marcar como ganho sem informar o criativo"}
+            className="rounded-md px-3 py-2 text-sm text-zinc-500 hover:text-zinc-300 disabled:opacity-40"
           >
-            Não sei / pular
+            Sem criativo
           </button>
           <button
             onClick={() => confirm(codigo)}
             type="button"
-            disabled={codigo == null || saving}
+            disabled={!valorOk || saving}
             className="rounded-md bg-emerald-500 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-400 disabled:opacity-50"
           >
-            {saving ? "Salvando…" : `Confirmar ${codigo != null ? formatCreativeCode(codigo) : ""}`}
+            {saving ? "Salvando…" : "Confirmar negócio ganho"}
           </button>
         </footer>
       </div>

@@ -8,7 +8,7 @@
 
 import type { Lead } from "@/lib/types";
 
-const DEFAULT_DURATION_MIN = 60;
+const DEFAULT_DURATION_MIN = 45;
 
 function buildSummary(lead: Pick<Lead, "empresa" | "nome">) {
   const company = lead.empresa?.trim();
@@ -51,6 +51,7 @@ export async function syncCreateEvent(lead: Lead): Promise<{
         description: buildDescription(lead),
         startIso,
         endIso,
+        withMeet: lead.local !== "presencial", // online (ou sem formato) → cria Meet
       }),
     });
     if (!res.ok) return null;
@@ -75,6 +76,7 @@ export async function syncUpdateEvent(eventId: string, lead: Lead): Promise<{
         description: buildDescription(lead),
         startIso,
         endIso,
+        withMeet: lead.local !== "presencial", // online (ou sem formato) → cria Meet
       }),
     });
     if (!res.ok) return null;

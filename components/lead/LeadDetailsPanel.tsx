@@ -3,15 +3,21 @@
 import { useMemo, useState } from "react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { ArrowRight, Calendar, Check, Lock, Pencil, Trash2, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Calendar, Check, FileText, Loader2, Lock, MessagesSquare, Pencil, Phone, Star, Trash2, X } from "lucide-react";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/BrandIcons";
 import { DateTimePicker, busyStartsForDate, joinIso, splitIso } from "@/components/ui/DateTimePicker";
 import { LocalSelect } from "@/components/ui/LocalSelect";
 import { PersonSelect } from "@/components/ui/PersonSelect";
 import { SegmentoSelect } from "@/components/ui/SegmentoSelect";
 import { EstadoCidadeSelect } from "@/components/ui/EstadoCidadeSelect";
+import { CallRecordingPlayer, type CallRecording } from "@/components/lead/CallRecordingPlayer";
 import { LeadTasks } from "@/components/tasks/LeadTasks";
-import { CreativeCodePicker, formatCreativeCode } from "@/components/lead/CreativeCodeDialog";
+import { CreativeCodePicker, codeLabel } from "@/components/lead/CreativeCodeDialog";
+import { ReuniaoMensagens } from "@/components/lead/ReuniaoMensagens";
+import { PropostaModal } from "@/components/proposta/PropostaModal";
+import { codeToLeadFields } from "@/lib/hooks/useAdCodes";
+import { webphoneManager } from "@/lib/api4com/webphone";
 import { useLeadEvents } from "@/lib/hooks/useLeads";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useTeamContext } from "@/lib/contexts/TeamContext";
@@ -24,11 +30,16 @@ import {
   BANT_TIMING_LABELS,
   ESTOQUE_LABELS,
   ESTRUTURA_LABELS,
+  CANAL_LABELS,
+  creativeCodeClean,
   FONTE_LABELS,
   FONTE_OPTIONS,
   HISTORICO_LABELS,
   LOCAL_ICONS,
   LOCAL_LABELS,
+  MOTIVO_PERDA_LABELS,
+  MOTIVO_CARTEIRA_LABELS,
+  MOTIVO_DESQUALIFICACAO_LABELS,
   STATUS_COLORS,
   STATUS_LABELS,
   STATUS_ORDER,
@@ -55,9 +66,10 @@ type Props = {
   onClose: () => void;
   onUpdate: (id: string, patch: Partial<Lead>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  embedded?: boolean; // true = coluna fixa (ex.: página Conversas), sem overlay/backdrop
 };
 
-export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
+export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete, embedded = false }: Props) {
   const { leads } = useLeadsContext();
   const { isAdmin, currentMember } = useTeamContext();
   const viewerRole: Owner | null =
@@ -76,14 +88,47 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
   const [observacoes, setObservacoes] = useState(lead.observacoes ?? "");
   const [sdrResp, setSdrResp] = useState<string | null>(lead.sdr_responsavel);
   const [closerResp, setCloserResp] = useState<string | null>(lead.closer_responsavel);
+  // Estrela de prioridade (manual) — otimista; o painel remonta por lead (key).
+  const [starred, setStarred] = useState<boolean>(!!lead.prioridade);
+  function toggleStar() {
+    const next = !starred;
+    setStarred(next);
+    onUpdate(lead.id, { prioridade: next }).catch(() => setStarred(!next));
+  }
   const [editCreative, setEditCreative] = useState(false);
   const [dateStr, setDateStr] = useState(initialDateTime.date);
   const [timeStr, setTimeStr] = useState(initialDateTime.time);
   const [local, setLocal] = useState<LocalReuniao | null>(lead.local);
 
+  // Ligação por telefone (API4COM) pelo webphone EMBUTIDO. Garante o webphone online
+  // (pede permissão de microfone no 1º uso) e origina a ligação; o widget flutuante
+  // assume o controle da chamada (cronômetro/mudo/desligar).
+  const [calling, setCalling] = useState(false);
+  const [callMsg, setCallMsg] = useState<string | null>(null);
+  // Gerador de proposta (PNG 9:16) — abre inline no mesmo painel.
+  const [showProposta, setShowProposta] = useState(false);
+  async function handleTelefone() {
+    if (calling) return;
+    setCalling(true);
+    setCallMsg("Conectando o telefone… atenda no fone 📞");
+    try {
+      await webphoneManager.placeCall({
+        leadId: lead.id,
+        phone: lead.telefone,
+        label: empresa || nome || lead.telefone,
+      });
+      setCallMsg(null); // widget do webphone assume daqui
+    } catch (e) {
+      setCallMsg(e instanceof Error ? e.message : "Erro ao ligar.");
+    } finally {
+      setCalling(false);
+      setTimeout(() => setCallMsg((m) => (m === null ? m : null)), 6000);
+    }
+  }
+
   const busyStarts = useMemo(
-    () => busyStartsForDate(leads, dateStr, lead.id),
-    [leads, dateStr, lead.id],
+    () => busyStartsForDate(leads, dateStr, { excludeId: lead.id, closerName: closerResp }),
+    [leads, dateStr, lead.id, closerResp],
   );
 
   // Qualificação + BANT (editáveis via card "Resumo pré-reunião")
@@ -140,7 +185,8 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
   }
 
   async function handleDelete() {
-    if (!confirm(`Excluir o lead "${lead.nome}"?`)) return;
+    const ans = window.prompt(`⚠️ EXCLUIR "${lead.nome}" é PERMANENTE (não dá pra desfazer).\n\nPra confirmar, digite EXCLUIR:`);
+    if (ans?.trim().toUpperCase() !== "EXCLUIR") return;
     await onDelete(lead.id);
     onClose();
   }
@@ -154,12 +200,30 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
 
   const colors = STATUS_COLORS[lead.status];
 
-  return (
-    <div className="fixed inset-0 z-40 flex" onClick={onClose}>
-      <div className="flex-1 bg-black/60 backdrop-blur-sm" />
+  // Motivo preenchido ao mover o lead pra esta etapa (desqualificado / perdido /
+  // carteira). Prioriza o motivo da etapa ATUAL; se mudou de etapa, mostra o
+  // último motivo registrado como histórico.
+  const motivoDesq = lead.motivo_desqualificacao
+    ? { titulo: "Motivo da desqualificação", texto: MOTIVO_DESQUALIFICACAO_LABELS[lead.motivo_desqualificacao] }
+    : null;
+  const motivoPerda = lead.motivo_perda
+    ? { titulo: "Motivo da perda", texto: MOTIVO_PERDA_LABELS[lead.motivo_perda] }
+    : null;
+  const motivoCart = lead.motivo_carteira
+    ? { titulo: "Motivo da carteira", texto: MOTIVO_CARTEIRA_LABELS[lead.motivo_carteira] }
+    : null;
+  const motivoInfo: { titulo: string; texto: string } | null =
+    (lead.status === "desqualificado" && motivoDesq) ||
+    (lead.status === "negocio_perdido" && motivoPerda) ||
+    (lead.status === "carteira" && motivoCart) ||
+    motivoDesq || motivoPerda || motivoCart || null;
+
+  const content = (
       <aside
-        onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-md flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl sm:w-[480px]"
+        onClick={embedded ? undefined : (e) => e.stopPropagation()}
+        className={embedded
+          ? "flex h-full w-full flex-col bg-zinc-950"
+          : "flex h-full w-full max-w-md flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl sm:w-[480px]"}
       >
         <header className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
           <div className="flex items-center gap-2">
@@ -169,6 +233,15 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
             </span>
           </div>
           <div className="flex items-center gap-1">
+            {!embedded && (
+              <Link
+                href={`/conversas?lead=${lead.id}`}
+                className="rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-[#f5c518]"
+                title="Ver conversa"
+              >
+                <MessagesSquare size={16} />
+              </Link>
+            )}
             <a
               href={whatsappLink(lead.telefone)}
               target={WHATSAPP_TAB}
@@ -177,6 +250,14 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
             >
               <WhatsAppIcon size={16} />
             </a>
+            <button
+              onClick={handleTelefone}
+              disabled={calling}
+              className="rounded p-1.5 text-sky-400 hover:bg-sky-400/10 disabled:opacity-50"
+              title="Ligar por telefone (API4COM)"
+            >
+              {calling ? <Loader2 size={16} className="animate-spin" /> : <Phone size={16} />}
+            </button>
             {lead.instagram && (
               <a
                 href={`https://instagram.com/${lead.instagram}`}
@@ -188,18 +269,54 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
                 <InstagramIcon size={16} />
               </a>
             )}
+            <button
+              onClick={toggleStar}
+              className={`rounded p-1.5 transition-colors ${
+                starred ? "text-[#f5c518] hover:bg-[#f5c518]/10 hover:text-[#ffd633]" : "text-zinc-500 hover:bg-[#f5c518]/10 hover:text-[#f5c518]"
+              }`}
+              title={starred ? "Remover prioridade (estrela) — tira do topo" : "Marcar como prioridade — sobe pro topo da coluna"}
+              aria-label={starred ? "Remover prioridade" : "Marcar prioridade"}
+              aria-pressed={starred}
+            >
+              <Star size={16} fill={starred ? "currentColor" : "none"} />
+            </button>
+            <button
+              onClick={() => setShowProposta(true)}
+              className="rounded p-1.5 text-zinc-400 hover:bg-[#f5c518]/10 hover:text-[#f5c518]"
+              title="Gerar proposta (PNG pro WhatsApp)"
+              aria-label="Gerar proposta"
+            >
+              <FileText size={16} />
+            </button>
             {isAdmin && (
               <button onClick={handleDelete} className="rounded p-1.5 text-zinc-500 hover:bg-rose-500/10 hover:text-rose-400" aria-label="Excluir">
                 <Trash2 size={16} />
               </button>
             )}
-            <button onClick={onClose} className="rounded p-1.5 text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300" aria-label="Fechar">
-              <X size={18} />
-            </button>
+            {!embedded && (
+              <button onClick={onClose} className="rounded p-1.5 text-zinc-500 hover:bg-zinc-900 hover:text-zinc-300" aria-label="Fechar">
+                <X size={18} />
+              </button>
+            )}
           </div>
+          {callMsg && (
+            <div className="pointer-events-none fixed bottom-6 left-1/2 z-[80] -translate-x-1/2 rounded-lg border border-zinc-700 bg-zinc-900 px-4 py-2 text-xs text-zinc-100 shadow-xl">
+              {callMsg}
+            </div>
+          )}
         </header>
 
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+          {/* Motivo da etapa (desqualificado / perdido / carteira) */}
+          {motivoInfo && (
+            <div className="rounded-lg border border-amber-500/25 bg-amber-500/[0.06] px-3.5 py-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wide text-amber-500/80">
+                {motivoInfo.titulo}
+              </div>
+              <div className="mt-0.5 text-sm font-medium text-amber-100">{motivoInfo.texto}</div>
+            </div>
+          )}
+
           {/* Resumo pré-reunião (editável) */}
           <PreReuniaoCard
             editing={editingQual}
@@ -246,7 +363,12 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
                 onChange={(v) => { setEstado(v.estado); setCidade(v.cidade); setDirty(true); }}
               />
             </Field>
-            <Field label="Origem">
+            {lead.canal && (
+              <Field label="Canal (detectado)">
+                <div className="ds-input flex items-center text-zinc-300">{CANAL_LABELS[lead.canal] ?? lead.canal}</div>
+              </Field>
+            )}
+            <Field label="Origem (classificação)">
               <select
                 value={fonte ?? ""}
                 onChange={(e) => { setFonte((e.target.value || null) as LeadFonte | null); setDirty(true); }}
@@ -301,6 +423,7 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
                 Agendado por <span className="text-zinc-300">{lead.agendado_por}</span>
               </div>
             )}
+            <ReuniaoMensagens lead={lead} />
           </Section>
 
           {/* Tarefas */}
@@ -387,9 +510,9 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
                   {editCreative ? (
                     <div className="text-left">
                       <CreativeCodePicker
-                        value={lead.criativo_codigo}
-                        onChange={async (n) => {
-                          await onUpdate(lead.id, { criativo_codigo: n });
+                        value={lead.criativo_codigo_txt ?? (lead.criativo_codigo != null ? String(lead.criativo_codigo) : null)}
+                        onChange={async (code) => {
+                          await onUpdate(lead.id, codeToLeadFields(code));
                           setEditCreative(false);
                         }}
                       />
@@ -405,8 +528,8 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
                       onClick={() => setEditCreative(true)}
                       className="inline-flex items-center gap-1.5 rounded-md border border-zinc-800 bg-zinc-900 px-2 py-1 text-zinc-300 hover:border-zinc-700"
                     >
-                      <span className="font-semibold tabular-nums">
-                        {formatCreativeCode(lead.criativo_codigo)}
+                      <span className="font-semibold">
+                        {codeLabel(creativeCodeClean(lead.criativo_codigo_txt), lead.criativo_codigo)}
                       </span>
                       <Pencil size={10} className="text-zinc-500" />
                     </button>
@@ -449,6 +572,9 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
                       </span>
                     )}
                   </div>
+                  {ev.tipo === "ligacao" && ev.payload?.recording ? (
+                    <CallRecordingPlayer rec={ev.payload.recording as CallRecording} eventId={ev.id} canDelete={isAdmin} />
+                  ) : null}
                   {(ev.actor_name || ev.actor_email || ev.payload?.via === "whatsapp_ext") && (
                     <div className="mt-1 text-[10px] text-zinc-500">
                       por {ev.actor_name || ev.actor_email || "—"}
@@ -478,7 +604,25 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete }: Props) {
           .ds-input:focus { border-color: #f5c518; }
         `}</style>
       </aside>
-    </div>
+  );
+  const propostaModal = showProposta ? (
+    <PropostaModal lead={lead} onClose={() => setShowProposta(false)} />
+  ) : null;
+  if (embedded)
+    return (
+      <>
+        {content}
+        {propostaModal}
+      </>
+    );
+  return (
+    <>
+      <div className="fixed inset-0 z-40 flex" onClick={onClose}>
+        <div className="flex-1 bg-black/60 backdrop-blur-sm" />
+        {content}
+      </div>
+      {propostaModal}
+    </>
   );
 }
 
@@ -771,3 +915,6 @@ function EditableDateRow({
     </div>
   );
 }
+
+// CallRecordingPlayer + CallRecording foram extraídos pra @/components/lead/CallRecordingPlayer
+// (reaproveitados no MeetingModal da Agenda).
