@@ -105,6 +105,13 @@ export function LeadCard({ lead, onClick }: Props) {
             <span className={`h-1.5 w-1.5 rounded-full ${temp.dot}`} />
             {temp.label}
           </span>
+          {lead.fonte === "indicacao" && (
+            <span
+              title="Lead de indicação"
+              aria-label="Lead de indicação"
+              className="h-2 w-2 shrink-0 rounded-full bg-orange-500 ring-1 ring-orange-300/40"
+            />
+          )}
           <h4 className="min-w-0 flex-1 truncate text-sm font-medium text-zinc-100">{primary}</h4>
           {callsTotal > 0 && (
             <span
