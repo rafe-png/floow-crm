@@ -14,7 +14,7 @@ import {
 import { Column } from "./Column";
 import { EntradaColumn } from "./EntradaColumn";
 import { LeadCard } from "./LeadCard";
-import { canMoveTo, STATUS_ORDER, type Lead, type LeadStatus, type Owner } from "@/lib/types";
+import { canMoveTo, isGanho, STATUS_ORDER, type Lead, type LeadStatus, type Owner } from "@/lib/types";
 
 type Props = {
   leads: Lead[];
@@ -23,9 +23,11 @@ type Props = {
   onCreate: (status: LeadStatus) => void;
   viewerRole: Owner | null;
   isAdmin: boolean;
+  /** Login com função Closer ativa: só ele solta card em "Negócio ganho". */
+  isCloser: boolean;
 };
 
-export function Board({ leads, onMove, onCardClick, onCreate, viewerRole, isAdmin }: Props) {
+export function Board({ leads, onMove, onCardClick, onCreate, viewerRole, isAdmin, isCloser }: Props) {
   const [activeLead, setActiveLead] = useState<Lead | null>(null);
 
   const sensors = useSensors(
@@ -77,8 +79,11 @@ export function Board({ leads, onMove, onCardClick, onCreate, viewerRole, isAdmi
     const lead = active.data.current?.lead as Lead | undefined;
     const newStatus = over.id as LeadStatus;
     if (!lead || lead.status === newStatus) return;
-    // Trava: SDR não solta card nas etapas do Closer (depois de "reunião agendada").
-    if (!canMoveTo(newStatus, { role: viewerRole, isAdmin })) return;
+    // Ganho é definitivo: card em "Negócio ganho" não sai de lá.
+    if (isGanho(lead)) return;
+    // Trava: SDR não solta card nas etapas do Closer (depois de "reunião agendada");
+    // em "Negócio ganho" só solta quem tem a função Closer.
+    if (!canMoveTo(newStatus, { role: viewerRole, isAdmin, isCloser })) return;
     try {
       await onMove(lead.id, newStatus);
     } catch (err) {
@@ -96,7 +101,7 @@ export function Board({ leads, onMove, onCardClick, onCreate, viewerRole, isAdmi
               leads={byStatus.qualificado}
               onCardClick={onCardClick}
               onCreate={onCreate}
-              locked={!canMoveTo(status, { role: viewerRole, isAdmin })}
+              locked={!canMoveTo(status, { role: viewerRole, isAdmin, isCloser })}
             />
           ) : (
             <Column
@@ -105,7 +110,7 @@ export function Board({ leads, onMove, onCardClick, onCreate, viewerRole, isAdmi
               leads={byStatus[status]}
               onCardClick={onCardClick}
               onCreate={onCreate}
-              locked={!canMoveTo(status, { role: viewerRole, isAdmin })}
+              locked={!canMoveTo(status, { role: viewerRole, isAdmin, isCloser })}
             />
           ),
         )}

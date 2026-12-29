@@ -274,6 +274,23 @@ export function isGanho(lead: { status: LeadStatus } | null | undefined): boolea
   return lead?.status === "negocio_ganho";
 }
 
+/** Pode levar ESTE lead para a etapa? Ganho é definitivo: lead em ganho não vai a lugar nenhum. */
+export function canMoveLeadTo(
+  lead: { status: LeadStatus } | null | undefined,
+  status: LeadStatus,
+  opts: { role: Owner | null; isAdmin: boolean; isCloser?: boolean },
+): boolean {
+  if (isGanho(lead)) return false;
+  return canMoveTo(status, opts);
+}
+
+/** Texto do bloqueio de uma etapa no "Mover para". */
+export function motivoBloqueio(lead: { status: LeadStatus } | null | undefined, status: LeadStatus): string {
+  if (isGanho(lead)) return "Negócio ganho é definitivo: este lead não muda mais de etapa";
+  if (status === "negocio_ganho") return "Só quem tem a função Closer marca Negócio ganho";
+  return "Etapa do Closer — só o Closer move pra cá";
+}
+
 // De onde o lead veio (canal de marketing).
 export type LeadFonte = "meta_ads" | "instagram" | "indicacao" | "outbound" | "outro";
 

@@ -11,7 +11,8 @@ import { LeadDetailsPanel } from "@/components/lead/LeadDetailsPanel";
 import { getSupabase } from "@/lib/supabase/client";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useTeamContext } from "@/lib/contexts/TeamContext";
-import { STATUS_COLORS, STATUS_LABELS, STATUS_ORDER, type Lead, type LeadStatus } from "@/lib/types";
+import { useFluxoGanho } from "@/lib/hooks/useFluxoGanho";
+import { STATUS_COLORS, STATUS_LABELS, STATUS_ORDER, isGanho, type Lead, type LeadStatus } from "@/lib/types";
 
 export default function ConversasPage() {
   return (
@@ -41,6 +42,21 @@ function ConversasInner() {
   const [previews, setPreviews] = useState<Record<string, Preview>>({});
 
   const myName = currentMember?.name ?? null;
+
+  // Ganho: criativo + valor → cadastro no financeiro → link de pagamento (o servidor grava o ganho).
+  const fluxoGanho = useFluxoGanho();
+  async function handleUpdate(id: string, patch: Partial<Lead>) {
+    const lead = leads.find((l) => l.id === id);
+    if (lead && patch.status && patch.status !== lead.status && (isGanho(lead) || patch.status === "negocio_ganho")) {
+      const { status: _etapa, ...resto } = patch;
+      void _etapa;
+      if (Object.keys(resto).length > 0) await updateLead(id, resto);
+      // Lead já em ganho não muda de etapa; indo para ganho, abre o fluxo do cadastro.
+      if (!isGanho(lead)) fluxoGanho.iniciar({ ...lead, ...resto } as Lead);
+      return;
+    }
+    await updateLead(id, patch);
+  }
 
   // Prévia da última mensagem por lead (estilo WhatsApp) — 1 query + realtime.
   useEffect(() => {
@@ -174,7 +190,7 @@ function ConversasInner() {
             lead={selected}
             embedded
             onClose={() => {}}
-            onUpdate={updateLead}
+            onUpdate={handleUpdate}
             onDelete={deleteLead}
           />
         </aside>
@@ -186,10 +202,12 @@ function ConversasInner() {
           <div className="flex-1 bg-black/60 backdrop-blur-sm" />
           <aside onClick={(e) => e.stopPropagation()} className="relative flex h-full w-full max-w-md flex-col border-l border-zinc-800 bg-zinc-950 shadow-2xl">
             <button onClick={() => setInfoOpen(false)} className="absolute right-2 top-2 z-10 rounded p-1.5 text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100"><X size={18} /></button>
-            <LeadDetailsPanel key={selected.id} lead={selected} embedded onClose={() => setInfoOpen(false)} onUpdate={updateLead} onDelete={deleteLead} />
+            <LeadDetailsPanel key={selected.id} lead={selected} embedded onClose={() => setInfoOpen(false)} onUpdate={handleUpdate} onDelete={deleteLead} />
           </aside>
         </div>
       )}
+
+      {fluxoGanho.elementos}
     </div>
   );
 }

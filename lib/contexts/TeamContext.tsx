@@ -14,6 +14,8 @@ type TeamContextValue = {
   currentEmail: string | null;
   /** True só pro admin do CRM (rafe@floowdigital.com) */
   isAdmin: boolean;
+  /** True se o login tem a função Closer ativa no time (só Closer marca ganho; o admin também precisa ser). */
+  isCloser: boolean;
   /** True se o usuário logado é gestor de tráfego (acesso ao Financeiro) */
   isTraffic: boolean;
   /** Membro correspondente ao usuário logado (lookup por email) */
@@ -82,6 +84,10 @@ export function TeamProvider({ children }: { children: React.ReactNode }) {
       currentEmail,
       // Admin via coluna is_admin (migração 016), com fallback no email fixo.
       isAdmin: !!currentMember?.is_admin || isAdminEmail(currentEmail),
+      // Mesma regra do servidor (lib/financeiro/sessao.ts): qualquer linha ativa do time com este e-mail e função Closer.
+      isCloser: !!currentEmail && members.some(
+        (m) => m.role === "Closer" && m.active !== false && m.email?.trim().toLowerCase() === currentEmail.trim().toLowerCase(),
+      ),
       isTraffic: currentMember?.role === "Trafego",
       currentMember,
       defaultFor: (role) => {

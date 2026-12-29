@@ -11,12 +11,11 @@ import { MonthView } from "@/components/agenda/MonthView";
 import { WeekView } from "@/components/agenda/WeekView";
 import { LostReasonDialog } from "@/components/lead/LostReasonDialog";
 import { PropostaModal } from "@/components/proposta/PropostaModal";
-import { CreativeCodeDialog } from "@/components/lead/CreativeCodeDialog";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
-import { codeToLeadFields } from "@/lib/hooks/useAdCodes";
+import { useFluxoGanho } from "@/lib/hooks/useFluxoGanho";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useTeamContext } from "@/lib/contexts/TeamContext";
-import { STAGE_TASK_TIPO, type Lead, type MotivoPerda, type TaskTipo } from "@/lib/types";
+import { STAGE_TASK_TIPO, isGanho, type Lead, type MotivoPerda, type TaskTipo } from "@/lib/types";
 
 type ViewMode = "dia" | "semana" | "mes";
 
@@ -42,12 +41,8 @@ export default function AgendaPage() {
     name: string;
     extraPatch: Partial<Lead>;
   } | null>(null);
-  const [pendingWin, setPendingWin] = useState<{
-    id: string;
-    name: string;
-    extraPatch: Partial<Lead>;
-    valor: number | null;
-  } | null>(null);
+  // Ganho: criativo + valor → cadastro no financeiro → link de pagamento (o servidor grava o ganho).
+  const fluxoGanho = useFluxoGanho();
 
   const selectedLead = selected ? leads.find((l) => l.id === selected.id) ?? null : null;
 
@@ -86,9 +81,20 @@ export default function AgendaPage() {
       });
       return;
     }
-    // Ganho: valor da venda é OBRIGATÓRIO — abre o popup antes de fechar.
-    if (patch.status === "negocio_ganho" && lead?.status !== "negocio_ganho") {
-      setPendingWin({ id, name: lead?.empresa || lead?.nome || "este lead", extraPatch: patch, valor: lead?.valor ?? null });
+    // Ganho é definitivo: lead em "Negócio ganho" não muda de etapa (o resto da edição segue).
+    if (lead && isGanho(lead) && patch.status && patch.status !== lead.status) {
+      const { status: _ignorada, ...resto } = patch;
+      void _ignorada;
+      if (Object.keys(resto).length > 0) await updateLead(id, resto);
+      return;
+    }
+    // Ganho: nunca gravado daqui. Abre criativo + valor e o cadastro no financeiro.
+    if (patch.status === "negocio_ganho") {
+      if (!lead) return;
+      const { status: _ganho, ...resto } = patch;
+      void _ganho;
+      if (Object.keys(resto).length > 0) await updateLead(id, resto);
+      fluxoGanho.iniciar({ ...lead, ...resto } as Lead);
       return;
     }
     await updateLead(id, patch);
@@ -109,16 +115,6 @@ export default function AgendaPage() {
     if (!pendingLost) return;
     await updateLead(pendingLost.id, { ...pendingLost.extraPatch, motivo_perda: motivo });
     setPendingLost(null);
-  }
-
-  async function handleConfirmWin(criativo: string | null, valor: number) {
-    if (!pendingWin) return;
-    await updateLead(pendingWin.id, {
-      ...pendingWin.extraPatch,
-      valor,
-      ...(criativo != null ? codeToLeadFields(criativo) : {}),
-    });
-    setPendingWin(null);
   }
 
   function step(dir: 1 | -1) {
@@ -251,13 +247,7 @@ export default function AgendaPage() {
         onConfirm={handleConfirmLost}
       />
 
-      <CreativeCodeDialog
-        open={pendingWin != null}
-        leadName={pendingWin?.name ?? ""}
-        initialValor={pendingWin?.valor ?? null}
-        onCancel={() => setPendingWin(null)}
-        onConfirm={handleConfirmWin}
-      />
+      {fluxoGanho.elementos}
 
       {/* Follow-up: abre o gerador de proposta (modal). A tarefa sai da validade. */}
       {pendingProposta && (

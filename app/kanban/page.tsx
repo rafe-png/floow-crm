@@ -12,10 +12,9 @@ import { CarteiraReasonDialog } from "@/components/lead/CarteiraReasonDialog";
 import { CompletePreQualDialog } from "@/components/lead/CompletePreQualDialog";
 import { NewTaskDialog } from "@/components/tasks/NewTaskDialog";
 import { CompleteQualificationDialog } from "@/components/lead/CompleteQualificationDialog";
-import { CreativeCodeDialog } from "@/components/lead/CreativeCodeDialog";
 import { WhatsAppConfirmDialog } from "@/components/lead/WhatsAppConfirmDialog";
 import { PropostaModal } from "@/components/proposta/PropostaModal";
-import { codeToLeadFields } from "@/lib/hooks/useAdCodes";
+import { useFluxoGanho } from "@/lib/hooks/useFluxoGanho";
 import { DisqualifyDialog } from "@/components/lead/DisqualifyDialog";
 import { LeadDetailsPanel } from "@/components/lead/LeadDetailsPanel";
 import { LostReasonDialog } from "@/components/lead/LostReasonDialog";
@@ -25,7 +24,7 @@ import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useTeamContext } from "@/lib/contexts/TeamContext";
 import { useStickyState } from "@/lib/hooks/useStickyState";
 import { resolveRange, periodLabel, type PeriodPreset, type PeriodSelection } from "@/lib/reports";
-import { FONTE_LABELS, FONTE_OPTIONS, SEGMENTO_LABELS, STAGE_TASK_TIPO, type Lead, type LeadFonte, type LeadStatus, type LocalReuniao, type MotivoCarteira, type MotivoDesqualificacao, type MotivoPerda, type SegmentoConfeccao, type TaskTipo } from "@/lib/types";
+import { FONTE_LABELS, FONTE_OPTIONS, SEGMENTO_LABELS, STAGE_TASK_TIPO, isGanho, type Lead, type LeadFonte, type LeadStatus, type LocalReuniao, type MotivoCarteira, type MotivoDesqualificacao, type MotivoPerda, type SegmentoConfeccao, type TaskTipo } from "@/lib/types";
 import { computeLeadScore, PRIORITY_SHORT, type LeadPriority } from "@/lib/lead-score";
 
 // Info do negócio (empresa, instagram, decisor, segmento) — obrigatória de
@@ -95,7 +94,7 @@ function KanbanContent() {
   const leadParam = searchParams.get("lead");
 
   const { leads, createLead, updateLead, deleteLead } = useLeadsContext();
-  const { isAdmin, currentMember, sdrs, closers } = useTeamContext();
+  const { isAdmin, isCloser, currentMember, sdrs, closers } = useTeamContext();
   const [newOpen, setNewOpen] = useState(false);
   const [newStatus, setNewStatus] = useState<LeadStatus | undefined>(undefined);
   const [selected, setSelected] = useState<Lead | null>(null);
@@ -215,16 +214,9 @@ function KanbanContent() {
     targetStatus: LeadStatus;
     basePatch: Partial<Lead>;
   } | null>(null);
-  // Antes de comemorar o ganho, pede o código do criativo que trouxe o cliente.
-  const [pendingWin, setPendingWin] = useState<{
-    id: string;
-    name: string;
-    patch: Partial<Lead>;
-  } | null>(null);
-
-  function askCreative(id: string, name: string, patch: Partial<Lead>) {
-    setPendingWin({ id, name, patch });
-  }
+  // Ganho: criativo + valor → cadastro no financeiro → link de pagamento. Quem grava o ganho é o
+  // servidor; aqui só comemora e sugere a tarefa depois que o cadastro deu certo.
+  const fluxoGanho = useFluxoGanho({ onGanho: (id) => afterMove("negocio_ganho", id) });
 
   // Ao agendar reunião: pede o Closer responsável + data/hora (obrigatórios).
   // O SDR (pré-vendas) continua o mesmo.
@@ -265,19 +257,6 @@ function KanbanContent() {
     setPendingConfirm({ id, name, dataIso }); // 1º: confirmação no WhatsApp → depois a tarefa de lembrete
   }
 
-  async function handleConfirmWin(criativo: string | null, valor: number) {
-    if (!pendingWin) return;
-    const patch = {
-      ...pendingWin.patch,
-      valor, // valor do negócio (obrigatório ao ganhar)
-      ...(criativo != null ? codeToLeadFields(criativo) : {}),
-    };
-    await updateLead(pendingWin.id, patch);
-    const id = pendingWin.id;
-    setPendingWin(null);
-    afterMove("negocio_ganho", id);
-  }
-
   // Lead selecionado: clicado no board, OU via ?lead=<id> (link da extensão/tarefa)
   // — mas só se esse ?lead ainda não foi fechado manualmente.
   const deepLead = leadParam && leadParam !== dismissedParam ? leadParam : null;
@@ -299,6 +278,13 @@ function KanbanContent() {
   // 1) info do negócio (Pré qualificado) → 2) qualificação/BANT (Qualificado) →
   // 3) dados extras da etapa (motivo/criativo/closer). Quando tudo ok, salva.
   async function runMove(lead: Lead, target: LeadStatus, basePatch: Partial<Lead>) {
+    // Ganho é definitivo: lead em "Negócio ganho" não muda de etapa (edição sem etapa segue normal).
+    if (isGanho(lead)) {
+      if (Object.keys(basePatch).length > 0) await updateLead(lead.id, basePatch);
+      return;
+    }
+    // Só quem tem a função Closer marca ganho.
+    if (target === "negocio_ganho" && !isCloser) return;
     const merged = { ...lead, ...basePatch } as Lead;
     const name = merged.empresa || merged.nome || "este lead";
 
@@ -314,8 +300,11 @@ function KanbanContent() {
       setPendingLost({ id: lead.id, name, extraPatch: { ...basePatch, status: target } });
       return;
     }
-    if (target === "negocio_ganho" && lead.status !== "negocio_ganho") {
-      askCreative(lead.id, name, { ...basePatch, status: target });
+    if (target === "negocio_ganho") {
+      // Dados preenchidos nos popups anteriores (negócio/qualificação) são salvos SEM mudar a
+      // etapa; o ganho em si só é gravado pelo servidor quando o cadastro no financeiro confirma.
+      if (Object.keys(basePatch).length > 0) await updateLead(lead.id, basePatch);
+      fluxoGanho.iniciar(merged);
       return;
     }
     if (target === "desqualificado" && lead.status !== "desqualificado") {
@@ -455,9 +444,13 @@ function KanbanContent() {
             leads={visibleLeads}
             onMove={handleMove}
             onCardClick={(lead) => setSelected(lead)}
-            onCreate={(status) => { setNewStatus(status); setNewOpen(true); }}
+            onCreate={(status) => {
+              if (status === "negocio_ganho") return; // ninguém nasce em ganho
+              setNewStatus(status); setNewOpen(true);
+            }}
             viewerRole={isAdmin || currentMember?.role === "Trafego" ? null : currentMember?.role ?? null}
             isAdmin={isAdmin}
+            isCloser={isCloser}
           />
         </CallCountsProvider>
       </main>
@@ -551,13 +544,7 @@ function KanbanContent() {
         />
       )}
 
-      <CreativeCodeDialog
-        open={pendingWin != null}
-        leadName={pendingWin?.name ?? ""}
-        initialValor={pendingWin ? (leads.find((l) => l.id === pendingWin.id)?.valor ?? null) : null}
-        onCancel={() => setPendingWin(null)}
-        onConfirm={handleConfirmWin}
-      />
+      {fluxoGanho.elementos}
 
       <CloserSelectDialog
         open={pendingCloser != null}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/lib/hooks/useAuth";
 import { getSupabase } from "@/lib/supabase/client";
 import { syncCreateEvent, syncDeleteEvent, syncUpdateEvent } from "@/lib/calendar-sync";
@@ -58,6 +58,9 @@ export function useLeads() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Espelho da lista para as travas do ganho em updateLead (sem depender do render).
+  const leadsRef = useRef<Lead[]>([]);
+  useEffect(() => { leadsRef.current = leads; }, [leads]);
 
   useEffect(() => {
     if (!userId) return;
@@ -130,6 +133,10 @@ export function useLeads() {
   const createLead = useCallback(async (input: NewLeadInput & { status?: LeadStatus }) => {
     const supabase = getSupabase();
     const { status, ...rest } = input;
+    // Ninguém nasce em "Negócio ganho": o ganho só vem do cadastro no financeiro.
+    if (status === "negocio_ganho") {
+      throw new Error("Não dá para criar um lead direto em Negócio ganho. Crie em outra etapa e marque o ganho pelo cadastro do cliente.");
+    }
     const { data, error } = await supabase
       .from("leads")
       .insert({ ...rest, status: status ?? "reuniao_agendada" })
@@ -153,6 +160,28 @@ export function useLeads() {
   }, []);
 
   const updateLead = useCallback(async (id: string, patch: UpdateLeadInput) => {
+    // Travas do ganho (o banco também barra, migração 077):
+    //  - o navegador nunca grava "negocio_ganho": quem grava é /api/financeiro/cadastro;
+    //  - ganho é definitivo: lead em ganho não muda de etapa;
+    //  - o vínculo financeiro_* só o servidor grava.
+    {
+      const atual = leadsRef.current.find((l) => l.id === id);
+      const limpo: Record<string, unknown> = { ...patch };
+      for (const k of Object.keys(limpo)) if (k.startsWith("financeiro_")) delete limpo[k];
+      if ("status" in limpo) {
+        const paraGanho = limpo.status === "negocio_ganho";
+        const saindoDeGanho = atual?.status === "negocio_ganho" && limpo.status !== "negocio_ganho";
+        if (paraGanho || saindoDeGanho) {
+          if (!(paraGanho && atual?.status === "negocio_ganho")) {
+            console.warn("updateLead: mudança de etapa ignorada (ganho só pelo cadastro no financeiro e é definitivo).");
+          }
+          delete limpo.status;
+        }
+      }
+      patch = limpo as UpdateLeadInput;
+      if (Object.keys(patch).length === 0) return;
+    }
+
     // Sair de "Agendado" SEM a reunião ter acontecido limpa o agendamento INTEIRO
     // (data + quem agendou + local) e, via lógica abaixo, deleta o evento do Google
     // Calendar + limpa google_event_id/meet_link — tirando a reunião da agenda.
@@ -227,6 +256,15 @@ export function useLeads() {
     }
   }, []);
 
+  // Relê um lead do banco (depois que o servidor marcou o ganho, por exemplo).
+  const refreshLead = useCallback(async (id: string) => {
+    const { data, error } = await getSupabase().from("leads").select("*").eq("id", id).maybeSingle();
+    if (error || !data) return null;
+    const lead = data as Lead;
+    setLeads((prev) => prev.map((l) => (l.id === id ? lead : l)));
+    return lead;
+  }, []);
+
   const moveLead = useCallback(
     async (id: string, newStatus: LeadStatus) => {
       await updateLead(id, { status: newStatus });
@@ -251,7 +289,7 @@ export function useLeads() {
     if (error) throw error;
   }, []);
 
-  return { leads, loading, error, createLead, updateLead, moveLead, deleteLead };
+  return { leads, loading, error, createLead, updateLead, moveLead, deleteLead, refreshLead };
 }
 
 export function useLeadEvents(leadId: string) {

@@ -44,7 +44,8 @@ export function Column({ status, leads, onCardClick, onCreate, locked = false }:
           <span className="rounded-md bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-zinc-400">
             {leads.length}
           </span>
-          {!locked && (
+          {/* Ninguém cria lead direto em "Negócio ganho": o ganho vem do cadastro no financeiro. */}
+          {!locked && status !== "negocio_ganho" && (
             <button
               type="button"
               onClick={() => onCreate(status)}
@@ -66,7 +67,7 @@ export function Column({ status, leads, onCardClick, onCreate, locked = false }:
       >
         {leads.length === 0 && (
           <div className="flex flex-1 items-center justify-center py-8 text-center text-xs text-zinc-600">
-            {locked ? "Etapa do Closer" : "Solte um lead aqui"}
+            {locked ? (status === "negocio_ganho" ? "Só o Closer marca ganho" : "Etapa do Closer") : "Solte um lead aqui"}
           </div>
         )}
         {leads.map((lead) => (
