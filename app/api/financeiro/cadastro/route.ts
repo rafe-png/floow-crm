@@ -92,6 +92,10 @@ export async function POST(req: NextRequest) {
   if (lead.status === "negocio_ganho") return falha("Este lead já está em Negócio ganho.", "ja_ganho", 409);
 
   const dados = { ...escolher(recebido, CAMPOS), ...(quem.isAdmin ? escolher(recebido, CAMPOS_ADMIN) : {}) };
+  // No CRM o e-mail do cliente é obrigatório (no painel financeiro continua opcional).
+  if (!String((recebido as Record<string, unknown>).email ?? "").trim()) {
+    return falha("Informe o e-mail.", "validacao", 400, { campos: { email: "Informe o e-mail." } });
+  }
   const r = await chamarPonte("/api/crm/novo-cliente", { leadId, email: quem.email, dados });
   const p = r.corpo;
   const clienteId = typeof p.clienteId === "string" ? p.clienteId : "";

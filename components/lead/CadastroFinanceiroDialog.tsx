@@ -316,7 +316,7 @@ export function CadastroFinanceiroDialog({ lead, criativo = null, valorInicial =
               <input {...inp("telefone")} inputMode="tel" placeholder="DDD + número" />
             </Campo>
           </div>
-          <Campo id="fin-email" label="E-mail" erro={erros.email}>
+          <Campo id="fin-email" label="E-mail" obrigatorio erro={erros.email}>
             <input {...inp("email")} type="email" placeholder="Para onde vão as cobranças" />
           </Campo>
           <Campo id="fin-razaoSocial" label="Nome completo (CNPJ: razão social · CPF: pessoa)" obrigatorio erro={erros.razaoSocial}>

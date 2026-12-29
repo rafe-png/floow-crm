@@ -124,7 +124,8 @@ export function validarCadastro(f: CadastroForm, isAdmin: boolean): ErrosCadastr
   if (doc.length !== 11 && doc.length !== 14) e.cpfCnpj = "CPF (11 números) ou CNPJ (14 números) inválido.";
   if (!fone) e.telefone = "Informe o WhatsApp.";
   else if (fone.length < 10 || fone.length > 11) e.telefone = "WhatsApp inválido: use DDD + número.";
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) e.email = "E-mail inválido.";
+  if (!email) e.email = "Informe o e-mail.";
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) e.email = "E-mail inválido.";
   if (!f.razaoSocial.trim()) e.razaoSocial = "Informe o nome completo (razão social ou nome da pessoa).";
   if (cep.length !== 8) e.cep = "CEP inválido: são 8 números.";
   if (!f.rua.trim()) e.rua = "Informe a rua.";
