@@ -63,7 +63,7 @@ import { readActiveChatPhone, readActiveChatTitle, readChatDebug, startNativeCal
 // ============================================================
 let authed = false;
 let sessionEmail: string | null = null;
-let member: { name: string | null; role: string | null; isAdmin: boolean; recordCalls: boolean } = { name: null, role: null, isAdmin: false, recordCalls: true };
+let member: { name: string | null; role: string | null; isAdmin: boolean; isCloser: boolean; recordCalls: boolean } = { name: null, role: null, isAdmin: false, isCloser: false, recordCalls: true };
 let leads: Lead[] = [];
 let closers: { id: string; name: string }[] = [];
 let sdrs: { id: string; name: string }[] = [];
@@ -1298,13 +1298,17 @@ function renderLead() {
 
   // Mover etapa — TODAS as etapas, com trava por papel + regras (dialogs).
   const grid = h("div", { class: "floow-grid" });
+  // Ganho: só pelo CRM (cadastro do cliente no financeiro). Quem não é Closer nem vê a
+  // opção; e lead que já está em ganho não sai daqui (ganho é definitivo).
+  const jaGanho = lead.status === "negocio_ganho";
   for (const s of STATUS_ORDER) {
     const active = s === lead.status;
-    const allowed = active || (editable && canMoveTo(s, member));
+    if (s === "negocio_ganho" && !active && !member.isCloser) continue;
+    const allowed = active || (!jaGanho && editable && canMoveTo(s, member));
     const b = h("button", {
       class: `floow-stage${active ? " active" : ""}${!allowed ? " locked" : ""}`,
       style: active ? `border-color:${STATUS_DOT[s]}55;color:${STATUS_DOT[s]}` : "",
-      title: !editable ? "Lead de outro responsável — só leitura" : (!allowed ? "Etapa do Closer — sem permissão" : ""),
+      title: jaGanho && !active ? "Negócio ganho é definitivo" : !editable ? "Lead de outro responsável — só leitura" : (!allowed ? "Etapa do Closer — sem permissão" : ""),
     }, [h("span", { class: "floow-dot", style: `background:${STATUS_DOT[s]}` }), STATUS_LABELS[s]]);
     if (!active && allowed) b.addEventListener("click", () => beginMove(lead, s));
     grid.append(b);
@@ -1889,36 +1893,6 @@ function askReason(title: string, labels: Record<string, string>): Promise<strin
       b.addEventListener("click", () => api.done(val));
       wrap.append(b);
     }
-    return wrap;
-  });
-}
-
-// Negócio GANHO: valor do negócio é OBRIGATÓRIO; criativo é opcional.
-function askCreative(lead: Lead): Promise<{ code: number | null; valor: number } | null> {
-  return openModal("🎉 Registrar negócio ganho", (api) => {
-    const wrap = h("div", {});
-
-    const valor = h("input", { type: "number", min: "1", step: "1", placeholder: "Ex: 1397", class: "floow-input" }) as HTMLInputElement;
-    if (lead.valor != null) valor.value = String(lead.valor);
-
-    const input = h("input", { type: "number", min: "1", placeholder: "Ex: 12 (opcional)", class: "floow-input" }) as HTMLInputElement;
-    if (lead.criativo_codigo != null) input.value = String(lead.criativo_codigo);
-
-    const done = (code: number | null) => {
-      const v = Number(valor.value);
-      if (!valor.value.trim() || !Number.isFinite(v) || v <= 0) { api.setError("Informe o valor do negócio (obrigatório)."); return; }
-      api.done({ code, valor: v });
-    };
-    const ok = h("button", { class: "floow-btn floow-btn-primary", style: "margin-top:4px" }, ["Confirmar negócio ganho"]);
-    ok.addEventListener("click", () => { const v = input.value.trim(); done(v ? Number(v) : null); });
-    const skip = h("button", { class: "floow-btn", style: "margin-top:6px" }, ["Sem criativo"]);
-    skip.addEventListener("click", () => done(null));
-
-    wrap.append(
-      h("div", { class: "floow-qlabel" }, ["Valor do negócio (R$) *"]), valor,
-      h("div", { class: "floow-qlabel" }, ["Criativo (anúncio) — opcional"]), input,
-      ok, skip,
-    );
     return wrap;
   });
 }
@@ -2978,7 +2952,23 @@ async function linkChatToLead(lead: Lead, openId: string, openTitle: string, btn
   }
 }
 
+// Ganho não é gravado pela extensão: só o CRM marca (com o cadastro do cliente).
+function avisarGanhoNoCrm(lead?: Lead): Promise<null> {
+  const url = lead?.id ? `${APP_URL}/kanban?lead=${lead.id}` : `${APP_URL}/kanban`;
+  return openModal<null>("Negócio ganho", (api) => {
+    const abrir = h("button", { class: "floow-btn floow-btn-primary", style: "width:100%;margin-top:10px" }, [lead?.id ? "Abrir lead no CRM ↗" : "Abrir o CRM ↗"]);
+    abrir.addEventListener("click", (e: Event) => { openCrm(e, url); api.cancel(); });
+    return h("div", {}, [h("div", { class: "floow-hint" }, [GANHO_SO_NO_CRM]), abrir]);
+  });
+}
+const GANHO_SO_NO_CRM = "Para marcar ganho, abra o lead no CRM";
+
 async function beginMove(lead: Lead, target: LeadStatus) {
+  if (lead.status === "negocio_ganho") { flash("Negócio ganho é definitivo"); return; }
+  if (target === "negocio_ganho") {
+    if (member.isCloser) await avisarGanhoNoCrm(lead);
+    return;
+  }
   if (!canMoveTo(target, member)) { flash("Sem permissão pra essa etapa"); return; }
   const prevEventId = lead.google_event_id;
   const patch = patchForStatus(target);
@@ -3004,9 +2994,6 @@ async function beginMove(lead: Lead, target: LeadStatus) {
   } else if (target === "carteira") {
     const m = await askReason("Por que foi pra Carteira?", MOTIVO_CARTEIRA_LABELS);
     if (!m) return; patch.motivo_carteira = m;
-  } else if (target === "negocio_ganho") {
-    const c = await askCreative(lead);
-    if (!c) return; patch.criativo_codigo = c.code; patch.valor = c.valor;
   } else if (target === "reuniao_agendada") {
     const r = await askCloserDate(lead);
     if (!r) return;
@@ -3303,8 +3290,11 @@ function openCreateForm(prefill: { nome: string; tel: string }): Promise<CreateR
     const stagePills = h("div", { class: "floow-pills" });
     for (const s of STATUS_ORDER) {
       if (!canMoveTo(s, member)) continue;
+      if (s === "negocio_ganho" && !member.isCloser) continue;
       const b = h("button", { class: "floow-pill" + (s === selStage ? " sel" : ""), "data-s": s }, [STATUS_LABELS[s]]);
-      b.addEventListener("click", () => { selStage = s; stagePills.querySelectorAll(".floow-pill").forEach((x) => x.classList.remove("sel")); b.classList.add("sel"); });
+      // Ganho aparece pro Closer, mas não é escolhível: só o CRM marca ganho.
+      if (s === "negocio_ganho") { b.addEventListener("click", () => api.setError(`${GANHO_SO_NO_CRM}: crie o lead em outra etapa e marque o ganho por lá.`)); stagePills.append(b); continue; }
+      b.addEventListener("click", () => { api.setError(""); selStage = s; stagePills.querySelectorAll(".floow-pill").forEach((x) => x.classList.remove("sel")); b.classList.add("sel"); });
       stagePills.append(b);
     }
 
@@ -3377,6 +3367,7 @@ async function beginCreate() {
   }
 
   const { nome, tel, insta, fonte, stage } = result;
+  if (stage === "negocio_ganho") { flash(GANHO_SO_NO_CRM); return; } // lead nunca nasce em ganho
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const draft: any = {
     nome, telefone: tel, status: stage,
@@ -3399,8 +3390,6 @@ async function beginCreate() {
     const m = await askReason("Motivo da desqualificação", MOTIVO_DESQUALIFICACAO_PICK); if (!m) return; draft.motivo_desqualificacao = m;
   } else if (stage === "carteira") {
     const m = await askReason("Por que foi pra Carteira?", MOTIVO_CARTEIRA_LABELS); if (!m) return; draft.motivo_carteira = m;
-  } else if (stage === "negocio_ganho") {
-    const c = await askCreative(draft); if (!c) return; draft.criativo_codigo = c.code; draft.valor = c.valor;
   } else if (stage === "reuniao_agendada") {
     const r = await askCloserDate(draft); if (!r) return; draft.closer_responsavel = r.closer; draft.data_agendamento = r.dataIso; draft.local = r.local as any;
   }
@@ -3451,8 +3440,14 @@ async function afterAuth() {
     name: (m?.name as string) ?? null,
     role: (m?.role as string) ?? null,
     isAdmin: !!m?.is_admin || sessionEmail?.toLowerCase() === ADMIN_EMAIL,
+    isCloser: false,
     recordCalls: m?.record_calls !== false, // default: ligado
   };
+
+  // Função Closer ATIVA pelo e-mail logado (a mesma pessoa pode ter mais de uma linha, ex.: SDR + Closer).
+  // Vale a mesma regra do servidor (/api/financeiro/cadastro): o admin também precisa ser Closer.
+  const { data: fc } = await supabase.from("team_members").select("id").ilike("email", (sessionEmail ?? "").replace(/[\\%_]/g, "\\$&")).eq("role", "Closer").eq("active", true).limit(1);
+  member.isCloser = !!fc?.length;
 
   const { data: cl } = await supabase.from("team_members").select("id,name").eq("role", "Closer").eq("active", true).order("name");
   // De-duplica por nome (pode haver 2 linhas com o mesmo nome, ex.: Rafe SDR+Closer).
