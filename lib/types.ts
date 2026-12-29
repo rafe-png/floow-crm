@@ -62,8 +62,10 @@ export const SDR_STAGES: LeadStatus[] = [
 
 export function canMoveTo(
   status: LeadStatus,
-  opts: { role: Owner | null; isAdmin: boolean },
+  opts: { role: Owner | null; isAdmin: boolean; isCloser?: boolean },
 ): boolean {
+  // Ganho: só quem tem a função Closer (nem o admin, se não for Closer). O banco também trava.
+  if (status === "negocio_ganho") return opts.isCloser ?? opts.role === "Closer";
   if (opts.isAdmin) return true;
   if (opts.role === "Closer") return true;
   if (opts.role === "SDR") return SDR_STAGES.includes(status);
@@ -257,7 +259,20 @@ export type Lead = {
   // Estrela de PRIORIDADE manual (migração 075). true = ranqueado no topo da coluna
   // no kanban (CRM + extensão). Priorização manual, independente do score/BANT.
   prioridade: boolean;
+
+  // Vínculo com o painel financeiro (migração 077). Só o servidor grava, quando o
+  // cadastro do cliente é confirmado pelo financeiro — é isso que libera o ganho.
+  // O CRM não guarda link, cobranças, datas nem parcelas.
+  financeiro_cliente_id?: string | null;
+  financeiro_cliente_numero?: number | null;
+  financeiro_cadastrado_em?: string | null;
+  financeiro_cadastrado_por?: string | null;
 };
+
+/** Ganho é definitivo: lead em "Negócio ganho" não muda mais de etapa. */
+export function isGanho(lead: { status: LeadStatus } | null | undefined): boolean {
+  return lead?.status === "negocio_ganho";
+}
 
 // De onde o lead veio (canal de marketing).
 export type LeadFonte = "meta_ads" | "instagram" | "indicacao" | "outbound" | "outro";
