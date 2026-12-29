@@ -50,7 +50,8 @@ import {
   STATUS_COLORS,
   STATUS_LABELS,
   STATUS_ORDER,
-  canMoveTo,
+  canMoveLeadTo,
+  motivoBloqueio,
   type Lead,
   type LeadStatus,
   type LocalReuniao,
@@ -71,7 +72,7 @@ type Props = {
 
 export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
   const { leads } = useLeadsContext();
-  const { isAdmin, currentMember } = useTeamContext();
+  const { isAdmin, isCloser, currentMember } = useTeamContext();
   const viewerRole = isAdmin || currentMember?.role === "Trafego" ? null : currentMember?.role ?? null;
   const router = useRouter();
   const [editing, setEditing] = useState(false);
@@ -315,7 +316,7 @@ export function MeetingModal({ lead, onClose, onUpdate, onDelete }: Props) {
               observacoes={observacoes} setObservacoes={setObservacoes}
             />
           ) : (
-            <SummaryView lead={lead} onUpdate={onUpdate} viewerRole={viewerRole as Owner | null} isAdmin={isAdmin} />
+            <SummaryView lead={lead} onUpdate={onUpdate} viewerRole={viewerRole as Owner | null} isAdmin={isAdmin} isCloser={isCloser} />
           )}
         </div>
       </div>
@@ -349,11 +350,12 @@ function MeetingRecordings({ leadId, isAdmin }: { leadId: string; isAdmin: boole
   );
 }
 
-function SummaryView({ lead, onUpdate, viewerRole, isAdmin }: {
+function SummaryView({ lead, onUpdate, viewerRole, isAdmin, isCloser }: {
   lead: Lead;
   onUpdate: (id: string, patch: Partial<Lead>) => Promise<void>;
   viewerRole: Owner | null;
   isAdmin: boolean;
+  isCloser: boolean;
 }) {
   return (
     <div className="space-y-5">
@@ -517,13 +519,13 @@ function SummaryView({ lead, onUpdate, viewerRole, isAdmin }: {
         {STATUS_ORDER.map((s) => {
           const c = STATUS_COLORS[s];
           const active = s === lead.status;
-          const locked = !active && !canMoveTo(s, { role: viewerRole, isAdmin });
+          const locked = !active && !canMoveLeadTo(lead, s, { role: viewerRole, isAdmin, isCloser });
           return (
             <button
               key={s}
               onClick={() => { if (!active && !locked) onUpdate(lead.id, { status: s as LeadStatus }); }}
               disabled={active || locked}
-              title={locked ? "Etapa do Closer — só o Closer move pra cá" : undefined}
+              title={locked ? motivoBloqueio(lead, s) : undefined}
               className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
                 active
                   ? `${c.bg} ${c.border} ${c.text} cursor-default`

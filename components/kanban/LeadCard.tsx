@@ -5,7 +5,7 @@ import { useDraggable } from "@dnd-kit/core";
 import { CSS } from "@dnd-kit/utilities";
 import { format, formatDistanceToNow } from "date-fns";
 import { ptBR } from "date-fns/locale";
-import { AlertTriangle, Calendar, Phone, Star, User } from "lucide-react";
+import { AlertTriangle, BadgeCheck, Calendar, Phone, Star, User } from "lucide-react";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/BrandIcons";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useCallCount, useCallTotal } from "@/lib/hooks/useCallCounts";
@@ -36,6 +36,7 @@ export function LeadCard({ lead, onClick }: Props) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
     id: lead.id,
     data: { lead },
+    disabled: lead.status === "negocio_ganho", // ganho é definitivo: o card não arrasta
   });
 
   const style = {
@@ -140,6 +141,17 @@ export function LeadCard({ lead, onClick }: Props) {
           <div className="truncate text-[11px] text-zinc-500">{secondary}</div>
         )}
       </div>
+
+      {/* Vínculo com o financeiro (só o número do cliente). */}
+      {lead.financeiro_cliente_numero != null && (
+        <div
+          title={`Cadastrado no financeiro: cliente #${lead.financeiro_cliente_numero}`}
+          className="mt-1.5 inline-flex items-center gap-1 rounded border border-emerald-500/25 bg-emerald-500/5 px-1.5 py-0.5 text-[10px] font-medium text-emerald-300/90"
+        >
+          <BadgeCheck size={10} />
+          <span>Financeiro #{lead.financeiro_cliente_numero}</span>
+        </div>
+      )}
 
       {/* Negócio ganho sem valor registrado — pendência do Closer. */}
       {lead.status === "negocio_ganho" && !lead.valor && (

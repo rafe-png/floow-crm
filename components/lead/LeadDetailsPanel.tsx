@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import Link from "next/link";
-import { ArrowRight, Calendar, Check, FileText, Loader2, Lock, MessagesSquare, Pencil, Phone, Star, Trash2, X } from "lucide-react";
+import { ArrowRight, BadgeCheck, Calendar, Check, FileText, Loader2, Lock, MessagesSquare, Pencil, Phone, Star, Trash2, X } from "lucide-react";
 import { InstagramIcon, WhatsAppIcon } from "@/components/icons/BrandIcons";
 import { DateTimePicker, busyStartsForDate, joinIso, splitIso } from "@/components/ui/DateTimePicker";
 import { LocalSelect } from "@/components/ui/LocalSelect";
@@ -22,7 +22,9 @@ import { useLeadEvents } from "@/lib/hooks/useLeads";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useTeamContext } from "@/lib/contexts/TeamContext";
 import {
-  canMoveTo,
+  canMoveLeadTo,
+  isGanho,
+  motivoBloqueio,
   CALL_OUTCOME_LABELS,
   BANT_AUTHORITY_LABELS,
   BANT_BUDGET_LABELS,
@@ -71,7 +73,7 @@ type Props = {
 
 export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete, embedded = false }: Props) {
   const { leads } = useLeadsContext();
-  const { isAdmin, currentMember } = useTeamContext();
+  const { isAdmin, isCloser, currentMember } = useTeamContext();
   const viewerRole: Owner | null =
     isAdmin || currentMember?.role === "Trafego" ? null : currentMember?.role ?? null;
   const initialDateTime = splitIso(lead.data_agendamento);
@@ -147,6 +149,7 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete, embedded =
   const { events } = useLeadEvents(lead.id);
 
   async function handleStatusChange(newStatus: LeadStatus) {
+    if (!canMoveLeadTo(lead, newStatus, { role: viewerRole, isAdmin, isCloser })) return;
     await onUpdate(lead.id, { status: newStatus });
   }
 
@@ -431,17 +434,26 @@ export function LeadDetailsPanel({ lead, onClose, onUpdate, onDelete, embedded =
 
           {/* Status selector */}
           <Section title="Mover para">
+            {lead.financeiro_cliente_numero != null && (
+              <div className="mb-2 flex items-center gap-1.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-200">
+                <BadgeCheck size={13} className="shrink-0" />
+                <span>Cadastrado no financeiro: cliente #{lead.financeiro_cliente_numero}</span>
+              </div>
+            )}
+            {isGanho(lead) && (
+              <p className="mb-2 text-[11px] text-zinc-500">Negócio ganho é definitivo: este lead não muda mais de etapa.</p>
+            )}
             <div className="grid grid-cols-2 gap-1.5">
               {STATUS_ORDER.map((s) => {
                 const c = STATUS_COLORS[s];
                 const active = s === lead.status;
-                const locked = !active && !canMoveTo(s, { role: viewerRole, isAdmin });
+                const locked = !active && !canMoveLeadTo(lead, s, { role: viewerRole, isAdmin, isCloser });
                 return (
                   <button
                     key={s}
                     onClick={() => handleStatusChange(s)}
                     disabled={active || locked}
-                    title={locked ? "Etapa do Closer — só o Closer move pra cá" : undefined}
+                    title={locked ? motivoBloqueio(lead, s) : undefined}
                     className={`flex items-center gap-1.5 rounded-md border px-2 py-1.5 text-left text-xs transition-colors ${
                       active
                         ? `${c.bg} ${c.border} ${c.text} cursor-default`
