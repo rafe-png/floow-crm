@@ -43,6 +43,12 @@ O app só tem tela de *entrar* — os acessos são criados no Supabase:
    - `GOOGLE_CLIENT_SECRET`
    - `GOOGLE_REDIRECT_URI` → **mude** para:
      `https://crm.floowdigital.com.br/api/auth/google/callback`
+   Para a ponte com o financeiro (cadastro do cliente ao marcar ganho), mais duas,
+   só de servidor (NUNCA com o prefixo `NEXT_PUBLIC_`):
+   - `FINANCEIRO_PONTE_URL` → `https://financeiro.floowdigital.com`
+   - `PONTE_CRM_SEGREDO` → o mesmo valor configurado nas Functions do financeiro
+     (Cloudflare), com 32 caracteres ou mais. Sem as duas, as rotas
+     `/api/financeiro/*` respondem 503 e ninguém consegue marcar ganho.
 4. Clique **Deploy**. Em ~1 min o app está no ar num endereço `.vercel.app`.
 
 ## Etapa 5 — Domínio crm.floowdigital.com.br

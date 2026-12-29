@@ -6,7 +6,9 @@ import { createServerClient } from "@supabase/ssr";
 // dentro da rota) — fica fora do redirect de login.
 // /api/recordings/delete autentica por bearer (extensão) OU cookie (CRM) e valida
 // admin DENTRO da rota — por isso fica fora do redirect de login (igual /api/ext).
-const PUBLIC_PATHS = ["/login", "/api/auth", "/api/webhooks", "/api/cron", "/api/ext", "/api/meta", "/api/recordings", "/api/track", "/api/conversas/ingest", "/api/calls"];
+// /api/financeiro/* (ponte com o financeiro) autentica por cookie (CRM) OU bearer (extensão)
+// e valida login + função Closer DENTRO da rota: sem login responde 401 em JSON, não redirect.
+const PUBLIC_PATHS = ["/login", "/api/auth", "/api/webhooks", "/api/cron", "/api/ext", "/api/meta", "/api/recordings", "/api/track", "/api/conversas/ingest", "/api/calls", "/api/financeiro"];
 
 export async function middleware(request: NextRequest) {
   // Domínio oficial: redireciona o endereço antigo (.vercel.app) pro domínio
