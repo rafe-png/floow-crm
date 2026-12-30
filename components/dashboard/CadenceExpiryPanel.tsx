@@ -5,21 +5,24 @@ import { AlertTriangle, Loader2, Scale, UserCog } from "lucide-react";
 import { useLeadsContext } from "@/lib/contexts/LeadsContext";
 import { useTeamContext } from "@/lib/contexts/TeamContext";
 import { cadenceCycleDays, CADENCE_LIFETIME_DAYS, isCadenceExpired } from "@/lib/types";
+import { distribuirRodizio } from "@/lib/cadence-rodizio";
 
 type Assignment = { leadId: string; sdr: string };
 
 // Aviso no topo do Dashboard: lista os leads que bateram os 20 dias da cadência.
 // Admin escolhe o novo SDR — "um a um" (manual) ou "distribuir todos" (geral:
-// rodízio entre os SDRs ou tudo pra um SDR). Trocar reinicia o relógio de 20 dias
-// (a data de entrada original fica preservada). Só aparece pro admin e só quando
-// há leads vencidos.
+// marca QUAIS SDRs entram no rodízio; os leads são divididos só entre os marcados).
+// O seletor abre VAZIO de propósito (decisão do dono): ninguém entra no rodízio sem
+// ser marcado. Trocar reinicia o relógio de 20 dias (a data de entrada original fica
+// preservada). Só aparece pro admin e só quando há leads vencidos.
 export function CadenceExpiryPanel() {
   const { leads } = useLeadsContext();
   const { isAdmin, members, currentMember } = useTeamContext();
   const [nowMs] = useState(() => Date.now());
   const [mode, setMode] = useState<"manual" | "geral">("geral");
   const [picks, setPicks] = useState<Record<string, string>>({});
-  const [geralTarget, setGeralTarget] = useState("__rodizio__");
+  // SDRs marcados pro rodízio. Começa vazio: o admin marca quem entra.
+  const [marcados, setMarcados] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -39,7 +42,16 @@ export function CadenceExpiryPanel() {
     [leads, nowMs],
   );
 
+  // Só vale quem está marcado E continua SDR ativo (alguém pode ser desativado com a tela aberta).
+  const selecionados = sdrNames.filter((n) => marcados.includes(n));
+
   if (!isAdmin || expired.length === 0) return null;
+
+  function toggleSdr(nome: string) {
+    setMarcados((atual) =>
+      atual.includes(nome) ? atual.filter((n) => n !== nome) : [...atual, nome],
+    );
+  }
 
   async function reassign(assignments: Assignment[]) {
     const clean = assignments.filter((a) => a.sdr && a.sdr.trim());
@@ -80,21 +92,12 @@ export function CadenceExpiryPanel() {
       setMsg("Nenhum SDR ativo pra distribuir.");
       return;
     }
-    let assignments: Assignment[];
-    if (geralTarget === "__rodizio__") {
-      // Rodízio: distribui evitando devolver pro mesmo SDR quando dá.
-      let rr = 0;
-      assignments = expired.map((l) => {
-        const pool = sdrNames.filter((n) => n !== l.sdr_responsavel);
-        const list = pool.length ? pool : sdrNames;
-        const sdr = list[rr % list.length];
-        rr++;
-        return { leadId: l.id, sdr };
-      });
-    } else {
-      assignments = expired.map((l) => ({ leadId: l.id, sdr: geralTarget }));
+    if (selecionados.length === 0) {
+      setMsg("Marque pelo menos um SDR pra entrar no rodízio.");
+      return;
     }
-    reassign(assignments);
+    // Rodízio equilibrado só entre os marcados (1 marcado = tudo pra ele).
+    reassign(distribuirRodizio(expired, selecionados));
   }
 
   return (
@@ -129,27 +132,48 @@ export function CadenceExpiryPanel() {
       {/* GERAL */}
       {mode === "geral" && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-sm text-zinc-300">Distribuir os {expired.length}:</span>
-          <select
-            value={geralTarget}
-            onChange={(e) => setGeralTarget(e.target.value)}
-            className="rounded-md border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm text-zinc-100 outline-none [color-scheme:dark] hover:border-zinc-600"
-          >
-            <option value="__rodizio__">⚖️ Rodízio entre os SDRs</option>
-            {sdrNames.map((n) => (
-              <option key={n} value={n}>
-                Tudo para {n}
-              </option>
-            ))}
-          </select>
+          <span className="text-sm text-zinc-300">
+            Distribuir os {expired.length} em rodízio entre:
+          </span>
+          <div role="group" aria-label="SDRs que entram no rodízio" className="flex flex-wrap gap-1.5">
+            {sdrNames.map((n) => {
+              const on = marcados.includes(n);
+              return (
+                <label
+                  key={n}
+                  className={`flex cursor-pointer select-none items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-sm transition-colors ${
+                    on
+                      ? "border-[#f5c518]/60 bg-[#f5c518]/10 text-zinc-100"
+                      : "border-zinc-700 bg-zinc-900 text-zinc-300 hover:border-zinc-600"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => toggleSdr(n)}
+                    disabled={busy}
+                    className="accent-[#f5c518]"
+                  />
+                  {n}
+                </label>
+              );
+            })}
+          </div>
           <button
             onClick={applyGeral}
-            disabled={busy}
+            disabled={busy || selecionados.length === 0}
             className="flex items-center gap-1.5 rounded-md bg-[#f5c518] px-3.5 py-1.5 text-sm font-semibold text-zinc-950 hover:bg-[#ffd633] disabled:opacity-50"
           >
             {busy && <Loader2 size={14} className="animate-spin" />}
             Distribuir
           </button>
+          <span className="basis-full text-xs text-zinc-400">
+            {selecionados.length === 0
+              ? "Marque os SDRs que entram no rodízio."
+              : selecionados.length === 1
+                ? `Todos os ${expired.length} vão para ${selecionados[0]}.`
+                : `Cerca de ${Math.ceil(expired.length / selecionados.length)} leads para cada um dos ${selecionados.length} marcados.`}
+          </span>
         </div>
       )}
 
