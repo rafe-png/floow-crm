@@ -17,6 +17,10 @@
       "schedule": "30 8 * * *"
     },
     {
+      "path": "/api/cron/operacional-reenvio",
+      "schedule": "45 8 * * *"
+    },
+    {
       "path": "/api/cron/report?mode=hoje",
       "schedule": "0 0 * * 2-6"
     },

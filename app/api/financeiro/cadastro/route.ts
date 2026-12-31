@@ -13,8 +13,9 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { chamarPonte } from "@/lib/financeiro/ponte";
 import { CORS, falha, repassarErroDaPonte, responder, sessaoCloser, type Admin } from "@/lib/financeiro/sessao";
+import { enviarLeadAoOperacional } from "@/lib/operacional/enviar";
 
-export const maxDuration = 60;
+export const maxDuration = 90; // financeiro (até 50s) + aviso ao operacional (até 12s), com folga
 export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -123,5 +124,8 @@ export async function POST(req: NextRequest) {
       "vinculo_pendente", 502, { numero, link },
     );
   }
+  // Ganho gravado: avisa o operacional (FLOOW Gestão). É só um aviso a mais: se falhar, a venda e o
+  // cadastro no financeiro continuam valendo, a falha fica anotada no lead e o reenvio diário tenta de novo.
+  await enviarLeadAoOperacional(admin, leadId, { dados: { ...dados, email: String(recebido.email ?? "") }, ator: quem.nomes[0] || quem.email });
   return responder({ ok: true, numero, link, ...(p.jaCadastrado === true ? { retomado: true } : {}) });
 }
